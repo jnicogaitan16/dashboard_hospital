@@ -131,6 +131,7 @@ class ExtractorCalculoOcupacion:
 class GraficoSerieRow:
     sheet_name: str
     chart_title: str
+    chart_index: int
     serie_name: str
     categoria: str
     valor: float | None
@@ -196,7 +197,7 @@ class ExtractorGraficas:
         charts: Iterable[Any] = getattr(ws, "_charts", []) or []
 
         rows: list[GraficoSerieRow] = []
-        for chart in charts:
+        for chart_index, chart in enumerate(charts, start=1):
             title = _iter_chart_title(chart) or "SIN_TITULO"
             for s in getattr(chart, "series", []) or []:
                 serie_name = ""
@@ -238,6 +239,7 @@ class ExtractorGraficas:
                         GraficoSerieRow(
                             sheet_name=self.sheet_name,
                             chart_title=title,
+                            chart_index=chart_index,
                             serie_name=serie_name,
                             categoria=categoria,
                             valor=valor,

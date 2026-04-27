@@ -170,13 +170,32 @@ def load_ficha_semanal(
     # DimGrafico (config JSON): creamos/actualizamos por título como "codigo" normalizado.
     inserted_graficos = 0
     if graficas_rows:
-        def code_from_title(t: str) -> str:
+        def _code_base_from_title(t: str) -> str:
             t = (t or "").strip().lower()
             t = "".join(ch if ch.isalnum() else "_" for ch in t)
             t = "_".join([p for p in t.split("_") if p])
             return t[:64] or "sin_titulo"
 
-        codes = {code_from_title(r.chart_title) for r in graficas_rows}
+        # Evitar colisiones cuando el Excel tiene 2 charts con el mismo título
+        # (p.ej. UCI vista 1 / vista 2). Se diferencia por orden de aparición.
+        title_to_indices: dict[str, list[int]] = {}
+        for r in graficas_rows:
+            title_to_indices.setdefault(r.chart_title, []).append(int(r.chart_index))
+        for t in list(title_to_indices.keys()):
+            title_to_indices[t] = sorted(set(title_to_indices[t]))
+
+        def code_from_title_and_index(title: str, chart_index: int) -> str:
+            base = _code_base_from_title(title)
+            indices = title_to_indices.get(title) or [chart_index]
+            if len(indices) <= 1:
+                return base
+            rank = indices.index(chart_index) + 1 if chart_index in indices else 1
+            if rank == 1:
+                return base
+            suffix = f"_vista_{rank}"
+            return (base[: max(1, 64 - len(suffix))] + suffix)[:64]
+
+        codes = {code_from_title_and_index(r.chart_title, int(r.chart_index)) for r in graficas_rows}
         existing = {g.codigo: g for g in dw.DimGrafico.objects.filter(codigo__in=codes)}
 
         new_g = []
@@ -192,7 +211,7 @@ def load_ficha_semanal(
 
         grouped: dict[str, dict[str, list[dict[str, object]]]] = {}
         for r in graficas_rows:
-            code = code_from_title(r.chart_title)
+            code = code_from_title_and_index(r.chart_title, int(r.chart_index))
             serie = (r.serie_name or "Serie").strip()
             grouped.setdefault(code, {}).setdefault(serie, []).append(
                 {"x": (r.categoria or "").strip(), "y": (None if r.valor is None else float(r.valor))}

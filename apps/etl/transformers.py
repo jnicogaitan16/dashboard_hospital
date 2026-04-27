@@ -94,6 +94,7 @@ def transform_ocupacion(rows: list[OcupacionRow]) -> list[OcupacionTransformed]:
 @dataclass(frozen=True)
 class GraficoTransformed:
     chart_title: str
+    chart_index: int
     serie_name: str
     categoria: str
     valor: Decimal | None
@@ -106,6 +107,6 @@ def transform_graficas(rows: list[GraficoSerieRow]) -> list[GraficoTransformed]:
         serie = normalize_text(r.serie_name)
         cat = normalize_text(r.categoria)
         val = None if r.valor is None else Decimal(str(r.valor))
-        out.append(GraficoTransformed(chart_title=title, serie_name=serie, categoria=cat, valor=val))
+        out.append(GraficoTransformed(chart_title=title, chart_index=r.chart_index, serie_name=serie, categoria=cat, valor=val))
     return out
 
