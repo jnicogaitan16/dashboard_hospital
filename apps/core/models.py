@@ -33,6 +33,7 @@ class DimTiempo(models.Model):
     semana_iso = models.PositiveSmallIntegerField()
     fecha_inicio = models.DateField(unique=True)
     fecha_fin = models.DateField()
+    metadata = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "dim_tiempo"

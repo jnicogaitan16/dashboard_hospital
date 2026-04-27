@@ -1,0 +1,27 @@
+{# Requiere: show_busqueda, show_export (booleanos Django) #}
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-3">
+    <div class="row g-3 align-items-end">
+      <div class="col-12 col-md-3">
+        <label class="form-label mb-0" for="fechaDesde">Desde</label>
+        <input type="date" class="form-control" id="fechaDesde" value="2026-01-03" />
+      </div>
+      <div class="col-12 col-md-3">
+        <label class="form-label mb-0" for="fechaHasta">Hasta</label>
+        <input type="date" class="form-control" id="fechaHasta" value="2026-03-30" />
+      </div>
+      {% if show_busqueda %}
+        <div class="col-12 col-md-3">
+          <label class="form-label mb-0" for="q">Búsqueda</label>
+          <input class="form-control" id="q" placeholder="Servicio / Subservicio" />
+        </div>
+      {% endif %}
+      <div class="col-12 {% if show_busqueda %}col-md-3{% else %}col-md-6{% endif %} d-flex gap-2 justify-content-md-end flex-wrap align-items-end">
+        {% if show_export %}
+          <button id="exportCsv" class="btn btn-sm btn-outline-primary" type="button">Exportar CSV</button>
+        {% endif %}
+        <button id="applyFiltros" class="btn btn-sm btn-primary" type="button">Aplicar</button>
+      </div>
+    </div>
+  </div>
+</div>

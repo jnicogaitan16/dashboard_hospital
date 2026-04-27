@@ -5,8 +5,9 @@
 {% block content %}
   <div class="d-flex align-items-center justify-content-between mb-3">
     <h1 class="h4 m-0">Gráficos</h1>
-    <button id="refresh" class="btn btn-sm btn-outline-secondary" type="button">Actualizar</button>
   </div>
+
+  {% include "dashboard/includes/filtro_periodo.html" with show_busqueda=False show_export=False %}
 
   <div id="warning" class="alert alert-warning d-none"></div>
 
@@ -17,7 +18,36 @@
   <script>
     const grid = document.getElementById('grid');
     const warning = document.getElementById('warning');
-    const btn = document.getElementById('refresh');
+    const btn = document.getElementById('applyFiltros');
+
+    function periodoQueryString() {
+      const p = new URLSearchParams();
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d) p.set('fecha_desde', d);
+      if (h) p.set('fecha_hasta', h);
+      const s = p.toString();
+      return s ? `?${s}` : '';
+    }
+
+    const MSJ_RANGO_FECHAS_INVALIDO =
+      'Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».';
+
+    function validarRangoFechasUI() {
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
+    }
+
+    async function respuestaJsonOError(res, fallbackMsg) {
+      if (res.ok) return res.json();
+      let msg = fallbackMsg || `Error ${res.status}`;
+      try {
+        const j = await res.json();
+        if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+      } catch (_) {}
+      throw new Error(msg);
+    }
 
     const charts = new Map();
 
@@ -27,18 +57,47 @@
       return s.slice(0, Math.max(0, maxLen - 1)) + '…';
     }
 
+    /** Corrige erratas frecuentes que vienen tal cual del título del Excel. */
+    function corregirErroresTitulo(s) {
+      return String(s)
+        .replace(/\bGNERAL\b/gi, 'GENERAL')
+        .replace(/\bGASRROENTEROLOG/gi, 'GASTROENTEROLOG');
+    }
+
+    /** Un solo título legible (sin MAYÚSCULAS tipo rótulo técnico). */
+    function tituloLegible(raw) {
+      let s = corregirErroresTitulo(String(raw ?? '').trim());
+      if (!s) return 'Indicador';
+      const letters = s.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '');
+      if (letters.length > 4 && letters === letters.toUpperCase()) {
+        s = s
+          .toLowerCase()
+          .split(/(\s+)/)
+          .map((w) => {
+            if (!/^\S/.test(w)) return w;
+            return w.charAt(0).toUpperCase() + w.slice(1);
+          })
+          .join('');
+      }
+      return s;
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
     function createCard(codigo, nombre) {
+      const titulo = tituloLegible(nombre);
       const col = document.createElement('div');
       col.className = 'col-12 col-lg-6';
       col.innerHTML = `
         <div class="card shadow-sm">
           <div class="card-body">
-            <div class="d-flex justify-content-between align-items-start">
-              <div>
-                <div class="text-muted small">${truncate(codigo, 48)}</div>
-                <h2 class="h6 m-0" title="${String(nombre ?? '')}">${truncate(nombre, 64)}</h2>
-              </div>
-            </div>
+            <h2 class="h6 m-0 fw-semibold" title="${escapeHtml(titulo)}">${escapeHtml(truncate(titulo, 72))}</h2>
             <div class="mt-3">
               <div style="height: 260px">
                 <canvas id="c_${codigo}"></canvas>
@@ -51,9 +110,9 @@
     }
 
     async function loadGraficos() {
+      validarRangoFechasUI();
       const res = await fetch('/api/graficos/');
-      if (!res.ok) throw new Error('No se pudo cargar dim_grafico');
-      const list = await res.json();
+      const list = await respuestaJsonOError(res, 'No se pudo cargar dim_grafico');
 
       const top11 = list.slice(0, 11);
       grid.innerHTML = '';
@@ -74,26 +133,147 @@
     }
 
     async function loadDatosGrafico(codigo) {
-      const res = await fetch(`/api/graficos/${encodeURIComponent(codigo)}/datos/`);
-      if (!res.ok) throw new Error(`No se pudo cargar datos del gráfico ${codigo}`);
-      const payload = await res.json();
+      const qs = periodoQueryString();
+      const res = await fetch(`/api/graficos/${encodeURIComponent(codigo)}/datos/${qs}`);
+      const payload = await respuestaJsonOError(res, `No se pudo cargar datos del gráfico ${codigo}`);
       const series = payload.series || [];
+      const grafico = payload.grafico || {};
+      const cfg = grafico.config || {};
 
       const ctx = document.getElementById(`c_${codigo}`);
       if (!ctx) return;
       const fullLabels = (series[0]?.data || []).map(p => String(p.x ?? ''));
-      const labels = fullLabels.map(l => truncate(l, 18));
+      const labels = fullLabels.map(l => truncate(l, 26));
 
-      const datasets = series.map(s => ({
-        label: truncate(s.label, 42),
-        data: (s.data || []).map(p => Number(p.y)),
-        borderWidth: 2,
-        tension: 0.25
-      }));
+      const excelChart = cfg.excel_chart || {};
+      const isStacked = String(excelChart.grouping || '').toLowerCase() === 'stacked';
+
+      function norm(s) {
+        return String(s || '').trim().toLowerCase();
+      }
+
+      function friendlySerieLabel(label) {
+        const s = norm(label);
+        if (!s) return 'Serie';
+        if (s.includes('%')) return '% ocupación';
+        if (s.includes('disponible')) return 'Camas disponibles';
+        if (s.includes('ocup')) return 'Camas ocupadas';
+        return label;
+      }
+
+      function pickColor(label, idx) {
+        const s = norm(label);
+        // aproximación a Excel: disponibles=azul, ocupadas=rojo, %=naranja
+        if (s.includes('%')) return { bg: 'rgba(255, 159, 64, 0.55)', border: 'rgba(255, 159, 64, 1)' };
+        if (s.includes('disponible')) return { bg: 'rgba(54, 162, 235, 0.55)', border: 'rgba(54, 162, 235, 1)' };
+        if (s.includes('ocup')) return { bg: 'rgba(255, 99, 132, 0.55)', border: 'rgba(255, 99, 132, 1)' };
+        if (s.includes('libre')) return { bg: 'rgba(201, 203, 207, 0.55)', border: 'rgba(201, 203, 207, 1)' };
+        const palette = [
+          { bg: 'rgba(54, 162, 235, 0.55)', border: 'rgba(54, 162, 235, 1)' },
+          { bg: 'rgba(255, 99, 132, 0.55)', border: 'rgba(255, 99, 132, 1)' },
+          { bg: 'rgba(255, 159, 64, 0.55)', border: 'rgba(255, 159, 64, 1)' },
+          { bg: 'rgba(75, 192, 192, 0.55)', border: 'rgba(75, 192, 192, 1)' },
+        ];
+        return palette[idx % palette.length];
+      }
+
+      // Si hay "disponibles" y "ocupadas", representamos más claro:
+      // barra apilada Ocupadas + Libres. El % queda en el tooltip (evita línea plana redundante).
+      // Para forzar la línea naranja: en dim_grafico.config -> { "ui": { "show_pct_line": true } }
+      const idxDisp = series.findIndex(s => norm(s.label).includes('disponible'));
+      const idxOcup = series.findIndex(s => norm(s.label).includes('ocup') && !norm(s.label).includes('%'));
+      const idxPct = series.findIndex(s => norm(s.label).includes('%'));
+      const hasDispOcup = idxDisp >= 0 && idxOcup >= 0;
+      const ui = cfg.ui || {};
+      const showPctLine = Boolean(ui.show_pct_line);
+
+      function toNumbers(arr) {
+        return (arr || []).map(p => Number(p.y));
+      }
+      function normalizePctPointwise(data) {
+        return data.map(v => {
+          if (!Number.isFinite(v)) return v;
+          if (v >= 0 && v <= 1.0001) return v * 100;
+          return v;
+        });
+      }
+
+      const datasets = [];
+
+      if (hasDispOcup) {
+        const disp = toNumbers(series[idxDisp].data);
+        const ocup = toNumbers(series[idxOcup].data);
+        const libres = disp.map((d, i) => {
+          const o = Number.isFinite(ocup[i]) ? ocup[i] : 0;
+          const dd = Number.isFinite(d) ? d : 0;
+          return Math.max(0, dd - o);
+        });
+        let pctData = disp.map((d, i) => {
+          const o = Number.isFinite(ocup[i]) ? ocup[i] : 0;
+          const dd = Number.isFinite(d) ? d : 0;
+          if (dd <= 0) return 0;
+          return (o / dd) * 100;
+        });
+        if (idxPct >= 0) {
+          pctData = normalizePctPointwise(toNumbers(series[idxPct].data));
+        }
+
+        datasets.push({
+          type: 'bar',
+          yAxisID: 'y',
+          label: 'Camas ocupadas',
+          data: ocup,
+          backgroundColor: pickColor('ocup', 0).bg,
+          borderColor: pickColor('ocup', 0).border,
+          borderWidth: 1,
+          stack: 'capacidad',
+        });
+        datasets.push({
+          type: 'bar',
+          yAxisID: 'y',
+          label: 'Camas libres',
+          data: libres,
+          backgroundColor: pickColor('libre', 1).bg,
+          borderColor: pickColor('libre', 1).border,
+          borderWidth: 1,
+          stack: 'capacidad',
+        });
+        if (showPctLine) {
+          datasets.push({
+            type: 'line',
+            yAxisID: 'y1',
+            label: '% ocupación',
+            data: pctData,
+            backgroundColor: 'rgba(0,0,0,0)',
+            borderColor: pickColor('%', 2).border,
+            pointRadius: 2,
+            borderWidth: 2,
+            tension: 0.25,
+          });
+        }
+      } else {
+        series.forEach((s, idx) => {
+          const renderAs = s.renderAs || (norm(s.label).includes('%') ? 'line' : 'bar');
+          const yAxisID = s.yAxisID || (renderAs === 'line' ? 'y1' : 'y');
+          const c = pickColor(s.label, idx);
+          let data = toNumbers(s.data);
+          if (yAxisID === 'y1') data = normalizePctPointwise(data);
+          datasets.push({
+            type: renderAs,
+            yAxisID,
+            label: friendlySerieLabel(s.label),
+            data,
+            backgroundColor: renderAs === 'line' ? 'rgba(0,0,0,0)' : c.bg,
+            borderColor: c.border,
+            borderWidth: renderAs === 'line' ? 2 : 1,
+            tension: renderAs === 'line' ? 0.25 : 0,
+          });
+        });
+      }
 
       if (charts.has(codigo)) charts.get(codigo).destroy();
       const ch = new Chart(ctx, {
-        type: 'line',
+        type: 'bar', // mixed chart: datasets definen su tipo
         data: { labels, datasets },
         options: {
           responsive: true,
@@ -110,11 +290,37 @@
                 title: (items) => {
                   const i = items?.[0]?.dataIndex ?? 0;
                   return fullLabels[i] ?? '';
+                },
+                afterBody: (items) => {
+                  if (!hasDispOcup) return '';
+                  const i = items?.[0]?.dataIndex ?? 0;
+                  const disp = Number(series[idxDisp]?.data?.[i]?.y);
+                  const ocup = Number(series[idxOcup]?.data?.[i]?.y);
+                  if (!Number.isFinite(disp) || !Number.isFinite(ocup) || disp <= 0) return '';
+                  const libres = Math.max(0, disp - ocup);
+                  const pct = (ocup / disp) * 100;
+                  return [
+                    `Disponibles: ${disp}`,
+                    `Ocupadas: ${ocup}`,
+                    `Libres: ${libres}`,
+                    `Ocupación: ${pct.toFixed(1)}%`,
+                  ];
                 }
               }
             }
           },
-          scales: { y: { beginAtZero: true } }
+          scales: {
+            x: { stacked: hasDispOcup ? true : isStacked, ticks: { maxRotation: 45, minRotation: 0 } },
+            y: { beginAtZero: true, stacked: hasDispOcup ? true : isStacked },
+            y1: {
+              display: hasDispOcup ? showPctLine : datasets.some(d => d.yAxisID === 'y1'),
+              beginAtZero: true,
+              position: 'right',
+              grid: { drawOnChartArea: false },
+              min: 0,
+              max: 100,
+            }
+          }
         }
       });
       charts.set(codigo, ch);

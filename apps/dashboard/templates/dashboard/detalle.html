@@ -5,39 +5,9 @@
 {% block content %}
   <div class="d-flex align-items-center justify-content-between mb-3">
     <h1 class="h4 m-0">Detalle</h1>
-    <div class="d-flex gap-2">
-      <button id="exportCsv" class="btn btn-sm btn-outline-primary" type="button">Exportar CSV</button>
-      <button id="applyFilters" class="btn btn-sm btn-primary" type="button">Aplicar</button>
-    </div>
   </div>
 
-  <div class="card shadow-sm mb-3">
-    <div class="card-body">
-      <div class="row g-3">
-        <div class="col-12 col-md-3">
-          <label class="form-label" for="year">Año</label>
-          <input class="form-control" id="year" type="number" placeholder="2026" />
-        </div>
-        <div class="col-12 col-md-3">
-          <label class="form-label" for="week">Semana ISO</label>
-          <input class="form-control" id="week" type="number" min="1" max="53" placeholder="1" />
-        </div>
-        <div class="col-12 col-md-3">
-          <label class="form-label" for="q">Búsqueda</label>
-          <input class="form-control" id="q" placeholder="Servicio / Subservicio" />
-        </div>
-        <div class="col-12 col-md-3">
-          <label class="form-label" for="pageSize">Tamaño página</label>
-          <select class="form-select" id="pageSize">
-            <option value="10">10</option>
-            <option value="25" selected>25</option>
-            <option value="50">50</option>
-            <option value="100">100</option>
-          </select>
-        </div>
-      </div>
-    </div>
-  </div>
+  {% include "dashboard/includes/filtro_periodo.html" with show_busqueda=True show_export=True %}
 
   <div class="card shadow-sm">
     <div class="card-body">
@@ -70,12 +40,10 @@
 
 {% block scripts %}
   <script>
+    const PAGE_SIZE = 100;
     const els = {
-      year: document.getElementById('year'),
-      week: document.getElementById('week'),
       q: document.getElementById('q'),
-      pageSize: document.getElementById('pageSize'),
-      apply: document.getElementById('applyFilters'),
+      apply: document.getElementById('applyFiltros'),
       exportCsv: document.getElementById('exportCsv'),
       prev: document.getElementById('prev'),
       next: document.getElementById('next'),
@@ -89,15 +57,40 @@
     function fmtInt(n) { return new Intl.NumberFormat('es-CO').format(n); }
     function fmtPct(n) { return `${Number(n).toFixed(1)}%`; }
 
+    const MSJ_RANGO_FECHAS_INVALIDO =
+      'Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».';
+
+    function validarRangoFechasUI() {
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
+    }
+
+    async function respuestaJsonOError(res, fallbackMsg) {
+      if (res.ok) return res.json();
+      let msg = fallbackMsg || `Error ${res.status}`;
+      try {
+        const j = await res.json();
+        if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+        else if (j.fecha_hasta)
+          msg = Array.isArray(j.fecha_hasta) ? j.fecha_hasta.join(' ') : String(j.fecha_hasta);
+      } catch (_) {}
+      throw new Error(msg);
+    }
+
+    function appendPeriodoParams(url) {
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d) url.searchParams.set('fecha_desde', d);
+      if (h) url.searchParams.set('fecha_hasta', h);
+    }
+
     function buildUrl(page) {
       const url = new URL('/api/ocupacion/', window.location.origin);
       url.searchParams.set('page', String(page));
-      url.searchParams.set('page_size', els.pageSize.value);
-      const year = els.year.value.trim();
-      const week = els.week.value.trim();
+      url.searchParams.set('page_size', String(PAGE_SIZE));
+      appendPeriodoParams(url);
       const q = els.q.value.trim();
-      if (year) url.searchParams.set('year', year);
-      if (week) url.searchParams.set('semana_iso', week);
       if (q) url.searchParams.set('q', q);
       return url;
     }
@@ -120,21 +113,22 @@
     }
 
     async function load(page) {
+      validarRangoFechasUI();
       const res = await fetch(buildUrl(page));
-      if (!res.ok) throw new Error('No se pudo cargar ocupación');
-      const data = await res.json();
+      const data = await respuestaJsonOError(res, 'No se pudo cargar ocupación');
       lastResponse = data;
 
       const rows = Array.isArray(data) ? data : (data.results || []);
       render(rows);
 
       const count = data.count ?? rows.length;
-      const pageSize = Number(els.pageSize.value);
-      const totalPages = data.count ? Math.ceil(count / pageSize) : (rows.length < pageSize ? page : page + 1);
+      const totalPages = data.count ? Math.ceil(count / PAGE_SIZE) : (rows.length < PAGE_SIZE ? page : page + 1);
       els.status.textContent = `Página ${page} — ${rows.length} filas${data.count !== undefined ? ` de ${count}` : ''}`;
 
       els.prev.disabled = page <= 1;
-      els.next.disabled = data.next === null ? (rows.length < pageSize) : false;
+      els.next.disabled = data.next === null || data.next === undefined
+        ? (rows.length < PAGE_SIZE)
+        : false;
       currentPage = page;
     }
 
@@ -159,15 +153,11 @@
     }
 
     async function exportAllCsv() {
-      // Exporta con el mismo filtro, iterando páginas hasta agotar.
-      const pageSize = 500;
+      validarRangoFechasUI();
       const urlBase = new URL('/api/ocupacion/', window.location.origin);
-      urlBase.searchParams.set('page_size', String(pageSize));
-      const year = els.year.value.trim();
-      const week = els.week.value.trim();
+      urlBase.searchParams.set('page_size', String(PAGE_SIZE));
+      appendPeriodoParams(urlBase);
       const q = els.q.value.trim();
-      if (year) urlBase.searchParams.set('year', year);
-      if (week) urlBase.searchParams.set('semana_iso', week);
       if (q) urlBase.searchParams.set('q', q);
 
       let page = 1;
@@ -176,13 +166,12 @@
         const url = new URL(urlBase);
         url.searchParams.set('page', String(page));
         const res = await fetch(url);
-        if (!res.ok) throw new Error('No se pudo exportar CSV');
-        const data = await res.json();
+        const data = await respuestaJsonOError(res, 'No se pudo exportar CSV');
         const rows = Array.isArray(data) ? data : (data.results || []);
         out.push(...rows);
         if (!data.next || rows.length === 0) break;
         page += 1;
-        if (page > 200) break; // guardrail
+        if (page > 500) break;
       }
 
       const csv = toCsv(out);
@@ -198,10 +187,8 @@
     els.apply.addEventListener('click', () => load(1).catch(err => alert(err.message)));
     els.prev.addEventListener('click', () => load(Math.max(1, currentPage - 1)).catch(err => alert(err.message)));
     els.next.addEventListener('click', () => load(currentPage + 1).catch(err => alert(err.message)));
-    els.pageSize.addEventListener('change', () => load(1).catch(err => alert(err.message)));
     els.exportCsv.addEventListener('click', () => exportAllCsv().catch(err => alert(err.message)));
 
     load(1).catch(err => alert(err.message));
   </script>
 {% endblock %}
-

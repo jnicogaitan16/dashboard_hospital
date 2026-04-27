@@ -23,6 +23,10 @@ if DEBUG and "testserver" not in ALLOWED_HOSTS:
     # requerido por Django test client en desarrollo
     ALLOWED_HOSTS.append("testserver")
 
+# Tras login con django.contrib.auth (plantillas), ir al dashboard principal
+LOGIN_REDIRECT_URL = "/"
+LOGOUT_REDIRECT_URL = "/accounts/login/"
+
 
 # Application definition
 

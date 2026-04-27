@@ -45,12 +45,12 @@ class OcupacionTransformed:
 
 def _split_servicio_subservicio(code: str) -> tuple[str, str]:
     """
-    Divide un código U-x.y.z. en servicio (U-x) y subservicio (U-x.y.z.).
-    No inventa jerarquías adicionales.
+    Divide un código de ficha en servicio (primer tramo) y subservicio (código completo).
+    Ej.: U-2.4.8. → U-2 / U-2.4.8.; C-2.1.1. → C-2 / C-2.1.1.
     """
     code = normalize_text(code)
-    # Tomamos el primer segmento antes del primer punto como servicio (p.ej. U-2)
-    m = re.match(r"^(U(?:\+C)?\s*-?\d+)", code)
+    # Primer segmento numérico tras el prefijo (U-2, U+C-2 si aplica, C-2).
+    m = re.match(r"^(U(?:\+C)?\s*-?\d+|C-\d+)", code)
     if not m:
         return "", code
     return normalize_text(m.group(1)), code
@@ -95,6 +95,8 @@ def transform_ocupacion(rows: list[OcupacionRow]) -> list[OcupacionTransformed]:
 class GraficoTransformed:
     chart_title: str
     chart_index: int
+    chart_kind: str
+    chart_grouping: str
     serie_name: str
     categoria: str
     valor: Decimal | None
@@ -106,7 +108,19 @@ def transform_graficas(rows: list[GraficoSerieRow]) -> list[GraficoTransformed]:
         title = normalize_text(r.chart_title)
         serie = normalize_text(r.serie_name)
         cat = normalize_text(r.categoria)
+        kind = normalize_text(r.chart_kind)
+        grouping = normalize_text(r.chart_grouping)
         val = None if r.valor is None else Decimal(str(r.valor))
-        out.append(GraficoTransformed(chart_title=title, chart_index=r.chart_index, serie_name=serie, categoria=cat, valor=val))
+        out.append(
+            GraficoTransformed(
+                chart_title=title,
+                chart_index=r.chart_index,
+                chart_kind=kind,
+                chart_grouping=grouping,
+                serie_name=serie,
+                categoria=cat,
+                valor=val,
+            )
+        )
     return out
 

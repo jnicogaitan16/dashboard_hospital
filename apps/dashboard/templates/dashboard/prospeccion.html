@@ -11,6 +11,8 @@
     </div>
   </div>
 
+  {% include "dashboard/includes/filtro_periodo.html" with show_busqueda=False show_export=False %}
+
   <div class="row g-3">
     <div class="col-12 col-lg-4">
       <div class="card shadow-sm">
@@ -36,6 +38,22 @@
             <input class="form-check-input" type="checkbox" id="persist" checked />
             <label class="form-check-label" for="persist">Usar localStorage</label>
           </div>
+
+          <hr class="my-3" />
+          <label class="form-label" for="mode">Vista de simulación</label>
+          <select class="form-select" id="mode">
+            <option value="servicios" selected>Top servicios (barras)</option>
+            <option value="global">Global (línea)</option>
+          </select>
+          <div class="form-text">
+            La vista <b>Top servicios</b> usa los mismos datos base y muestra más detalle aunque solo haya una semana cargada.
+          </div>
+
+          <label class="form-label mt-3" for="topN">Top N</label>
+          <input class="form-range" id="topN" type="range" min="5" max="40" step="1" value="20" />
+          <div class="d-flex justify-content-between small text-muted">
+            <span>5</span><span id="valTopN">20</span><span>40</span>
+          </div>
         </div>
       </div>
     </div>
@@ -44,7 +62,7 @@
       <div class="card shadow-sm">
         <div class="card-body">
           <div class="d-flex justify-content-between align-items-center">
-            <h2 class="h6 m-0">Ocupación simulada (%)</h2>
+            <h2 class="h6 m-0">Simulación</h2>
             <span id="scope" class="text-muted small">—</span>
           </div>
           <div class="mt-3">
@@ -67,7 +85,12 @@
     const valO = document.getElementById('valO');
     const valD = document.getElementById('valD');
     const scope = document.getElementById('scope');
+    const mode = document.getElementById('mode');
+    const topN = document.getElementById('topN');
+    const valTopN = document.getElementById('valTopN');
     let baseRows = [];
+    let baseItems = [];
+    let baseItemsServicios = [];
     let chart;
 
     function pct(ocup, disp) {
@@ -75,7 +98,7 @@
       return (ocup / disp) * 100;
     }
 
-    function render(rows) {
+    function renderGlobal(rows) {
       const labels = rows.map(r => r.fecha_inicio);
       const data = rows.map(r => Number(r.ocupacion_pct));
       if (chart) chart.destroy();
@@ -86,15 +109,58 @@
       });
     }
 
+    function renderServicios(items, n) {
+      // Agregar por servicio
+      const by = new Map();
+      for (const it of items) {
+        const key = it.servicio;
+        const nombre = it.servicio_nombre || it.servicio_codigo || String(key);
+        const acc = by.get(key) || { servicio: key, nombre, disp: 0, ocup: 0 };
+        acc.disp += Number(it.camas_disponibles || 0);
+        acc.ocup += Number(it.camas_ocupadas || 0);
+        by.set(key, acc);
+      }
+      const rows = [...by.values()].map(r => ({
+        ...r,
+        ocupacion_pct: r.disp <= 0 ? 0 : (r.ocup / r.disp) * 100
+      }));
+      rows.sort((a,b) => b.ocupacion_pct - a.ocupacion_pct);
+      const top = rows.slice(0, n);
+
+      const labels = top.map(r => (r.nombre.length > 22 ? r.nombre.slice(0, 21) + '…' : r.nombre));
+      const full = top.map(r => r.nombre);
+      const data = top.map(r => Number(r.ocupacion_pct.toFixed(3)));
+
+      if (chart) chart.destroy();
+      chart = new Chart(ctx, {
+        type: 'bar',
+        data: { labels, datasets: [{ label: 'Top servicios — ocupación % (simulada)', data, borderWidth: 1 }] },
+        options: {
+          responsive: true,
+          scales: { y: { beginAtZero: true, max: 100 } },
+          plugins: {
+            tooltip: {
+              callbacks: {
+                title: (items) => full[items?.[0]?.dataIndex ?? 0] || ''
+              }
+            }
+          }
+        }
+      });
+    }
+
     function simulate() {
       const dO = Number(deltaO.value || 0);
       const dD = Number(deltaD.value || 0);
       valO.textContent = String(dO);
       valD.textContent = String(dD);
+      valTopN.textContent = String(topN.value);
       if (persist.checked) {
         localStorage.setItem('hb_prospeccion_deltaO', String(dO));
         localStorage.setItem('hb_prospeccion_deltaD', String(dD));
         localStorage.setItem('hb_prospeccion_persist', '1');
+        localStorage.setItem('hb_prospeccion_mode', mode.value);
+        localStorage.setItem('hb_prospeccion_topN', String(topN.value));
       }
 
       const rows = baseRows.map(r => {
@@ -107,26 +173,79 @@
           ocupacion_pct: Number(pct(ocup, disp).toFixed(3))
         };
       });
-      render(rows);
+
+      const itemsBar = baseItemsServicios.map(it => {
+        const ocup = Math.max(0, Number(it.camas_ocupadas || 0) + dO);
+        const disp = Math.max(0, Number(it.camas_disponibles || 0) + dD);
+        return { ...it, camas_ocupadas: ocup, camas_disponibles: disp };
+      });
+
+      if (mode.value === 'global') {
+        renderGlobal(rows);
+      } else {
+        renderServicios(itemsBar, Number(topN.value || 20));
+      }
+    }
+
+    function periodoParams(url) {
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d) url.searchParams.set('fecha_desde', d);
+      if (h) url.searchParams.set('fecha_hasta', h);
+    }
+
+    const MSJ_RANGO_FECHAS_INVALIDO =
+      'Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».';
+
+    function validarRangoFechasUI() {
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
+    }
+
+    async function respuestaJsonOError(res, fallbackMsg) {
+      if (res.ok) return res.json();
+      let msg = fallbackMsg || `Error ${res.status}`;
+      try {
+        const j = await res.json();
+        if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+        else if (j.fecha_hasta)
+          msg = Array.isArray(j.fecha_hasta) ? j.fecha_hasta.join(' ') : String(j.fecha_hasta);
+      } catch (_) {}
+      throw new Error(msg);
     }
 
     async function load() {
-      const resumenRes = await fetch('/api/dashboard/resumen/');
-      if (!resumenRes.ok) throw new Error('No se pudo cargar resumen');
-      const resumen = await resumenRes.json();
+      validarRangoFechasUI();
+      const resumenUrl = new URL('/api/dashboard/resumen/', window.location.origin);
+      periodoParams(resumenUrl);
+      const resumenRes = await fetch(resumenUrl);
+      const resumen = await respuestaJsonOError(resumenRes, 'No se pudo cargar resumen');
       const t = resumen.tiempo;
-      if (t?.year && t?.semana_iso) {
+      if (resumen.periodo?.semanas_incluidas > 1) {
+        scope.textContent = `${resumen.periodo.semanas_incluidas} semanas (${resumen.periodo.fecha_inicio_min} — ${resumen.periodo.fecha_fin_max})`;
+      } else if (t?.year && t?.semana_iso) {
         scope.textContent = `Semana ISO ${t.semana_iso} / ${t.year}`;
       }
 
-      const url = new URL('/api/ocupacion/', window.location.origin);
-      if (t?.year) url.searchParams.set('year', t.year);
-      if (t?.semana_iso) url.searchParams.set('semana_iso', t.semana_iso);
-      url.searchParams.set('page_size', '1000');
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('No se pudo cargar ocupación base');
-      const data = await res.json();
-      const items = Array.isArray(data) ? data : (data.results || []);
+      const items = [];
+      let url = new URL('/api/ocupacion/', window.location.origin);
+      periodoParams(url);
+      url.searchParams.set('page_size', '100');
+      url.searchParams.set('page', '1');
+      while (true) {
+        const res = await fetch(url);
+        const data = await respuestaJsonOError(res, 'No se pudo cargar ocupación base');
+        const chunk = Array.isArray(data) ? data : (data.results || []);
+        items.push(...chunk);
+        if (!data.next || chunk.length === 0) break;
+        url = new URL(data.next, window.location.origin);
+        if (items.length > 200000) break;
+      }
+      baseItems = items;
+      baseItemsServicios = (resumen.periodo?.semanas_incluidas > 1 && t?.fecha_inicio)
+        ? items.filter((it) => String(it.tiempo?.fecha_inicio || '') === String(t.fecha_inicio))
+        : items;
 
       // agregamos por semana (fecha_inicio) para prospección ejecutiva
       const byWeek = new Map();
@@ -148,24 +267,36 @@
       if (usePersist) {
         deltaO.value = localStorage.getItem('hb_prospeccion_deltaO') || '0';
         deltaD.value = localStorage.getItem('hb_prospeccion_deltaD') || '0';
+        mode.value = localStorage.getItem('hb_prospeccion_mode') || 'servicios';
+        topN.value = localStorage.getItem('hb_prospeccion_topN') || '20';
       } else {
         deltaO.value = '0';
         deltaD.value = '0';
+        mode.value = 'servicios';
+        topN.value = '20';
       }
-      render(baseRows);
+      valTopN.textContent = String(topN.value);
+      renderGlobal(baseRows);
       simulate();
     }
 
+    document.getElementById('applyFiltros').addEventListener('click', () => load().catch(err => alert(err.message)));
     btn.addEventListener('click', () => simulate());
     deltaO.addEventListener('input', () => { valO.textContent = deltaO.value; if (!persist.checked) simulate(); });
     deltaD.addEventListener('input', () => { valD.textContent = deltaD.value; if (!persist.checked) simulate(); });
+    mode.addEventListener('change', () => simulate());
+    topN.addEventListener('input', () => { valTopN.textContent = topN.value; if (!persist.checked) simulate(); });
     resetBtn.addEventListener('click', () => {
       deltaO.value = '0';
       deltaD.value = '0';
       localStorage.removeItem('hb_prospeccion_deltaO');
       localStorage.removeItem('hb_prospeccion_deltaD');
       localStorage.removeItem('hb_prospeccion_persist');
+      localStorage.removeItem('hb_prospeccion_mode');
+      localStorage.removeItem('hb_prospeccion_topN');
       persist.checked = true;
+      mode.value = 'servicios';
+      topN.value = '20';
       simulate();
     });
     load().catch(err => alert(err.message));

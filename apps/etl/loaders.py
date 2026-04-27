@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from django.db import transaction
@@ -29,6 +30,25 @@ class LoadResult:
     hojas_versionadas: dict[str, str]
     inserted_ocupacion: int
     inserted_graficos: int
+
+
+def _read_excel_pct_operacion_pma(xlsx_path: str) -> Decimal | None:
+    """
+    Celda F256 de «Cálculo Ocupación»: promedio PMA (% operación) tal como el Excel.
+    Valor almacenado típicamente en escala 0..1 (formato porcentaje Excel).
+    """
+    from openpyxl import load_workbook
+
+    wb = load_workbook(xlsx_path, read_only=True, data_only=True)
+    try:
+        if "Cálculo Ocupación" not in wb.sheetnames:
+            return None
+        v = wb["Cálculo Ocupación"]["F256"].value
+        if v is None:
+            return None
+        return Decimal(str(float(v)))
+    finally:
+        wb.close()
 
 
 def _next_version(archivo: dw.DimArchivo, nombre_hoja: str) -> int:
@@ -71,8 +91,19 @@ def load_ficha_semanal(
     tiempo, _ = dw.DimTiempo.objects.get_or_create(
         year=year,
         semana_iso=semana_iso,
-        defaults={"fecha_inicio": fecha_inicio, "fecha_fin": fecha_fin},
+        defaults={"fecha_inicio": fecha_inicio, "fecha_fin": fecha_fin, "metadata": {}},
     )
+
+    pct_pma = _read_excel_pct_operacion_pma(xlsx_path)
+    md = dict(tiempo.metadata or {})
+    if pct_pma is not None:
+        md["excel_pct_operacion_pma"] = str(pct_pma)
+    dw.DimTiempo.objects.filter(pk=tiempo.pk).update(
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+        metadata=md,
+    )
+    tiempo.refresh_from_db()
 
     hojas_versionadas: dict[str, str] = {}
     hoja_objs: dict[str, dw.DimHojaVersion] = {}
@@ -147,6 +178,11 @@ def load_ficha_semanal(
 
     # Facts (ocupación): por ahora asociamos a hoja "Cálculo Ocupación" si existe, si no a cualquiera vigente.
     hv_ocu = hoja_objs.get("Cálculo Ocupación") or next(iter(hoja_objs.values()))
+    # Re-carga de la misma semana: reemplazar TODOS los hechos de ocupación de ese tiempo.
+    # Si no, al cambiar el Excel (nuevo sha256 -> nuevo dim_archivo) quedan filas viejas
+    # asociadas a otras hoja_version y el dashboard suma todo (KPI inflado).
+    dw.FactOcupacionSemanal.objects.filter(tiempo=tiempo).delete()
+
     fact_ocu = []
     for r in ocupacion_rows:
         servicio = servicios_by_code.get(r.codigo_servicio)
@@ -198,10 +234,31 @@ def load_ficha_semanal(
         codes = {code_from_title_and_index(r.chart_title, int(r.chart_index)) for r in graficas_rows}
         existing = {g.codigo: g for g in dw.DimGrafico.objects.filter(codigo__in=codes)}
 
+        def _nombre_from_title_and_rank(title: str, chart_index: int) -> str:
+            indices = title_to_indices.get(title) or [chart_index]
+            if len(indices) <= 1:
+                return title
+            rank = indices.index(chart_index) + 1 if chart_index in indices else 1
+            return title if rank == 1 else f"{title} (Vista {rank})"
+
         new_g = []
-        for c in sorted(codes):
-            if c not in existing:
-                new_g.append(dw.DimGrafico(codigo=c, nombre=c, es_activo=True, config={}, opciones={}))
+        # Creamos una entrada por código con nombre humano (título del Excel).
+        # Si el gráfico tiene títulos duplicados, el nombre incluye "Vista N".
+        for r in graficas_rows:
+            c = code_from_title_and_index(r.chart_title, int(r.chart_index))
+            if c in existing:
+                continue
+            if any(x.codigo == c for x in new_g):
+                continue
+            new_g.append(
+                dw.DimGrafico(
+                    codigo=c,
+                    nombre=_nombre_from_title_and_rank(r.chart_title, int(r.chart_index))[:255],
+                    es_activo=True,
+                    config={},
+                    opciones={},
+                )
+            )
         if new_g:
             dw.DimGrafico.objects.bulk_create(new_g, ignore_conflicts=True)
             inserted_graficos = len(new_g)
@@ -210,11 +267,22 @@ def load_ficha_semanal(
         graficos = {g.codigo: g for g in dw.DimGrafico.objects.filter(codigo__in=codes)}
 
         grouped: dict[str, dict[str, list[dict[str, object]]]] = {}
+        chart_meta: dict[str, dict[str, object]] = {}
         for r in graficas_rows:
             code = code_from_title_and_index(r.chart_title, int(r.chart_index))
             serie = (r.serie_name or "Serie").strip()
             grouped.setdefault(code, {}).setdefault(serie, []).append(
                 {"x": (r.categoria or "").strip(), "y": (None if r.valor is None else float(r.valor))}
+            )
+            # Guardar metadata mínima del chart (tipo + grouping) para renderizar similar a Excel
+            chart_meta.setdefault(
+                code,
+                {
+                    "excel_chart": {
+                        "kind": (r.chart_kind or "").strip(),
+                        "grouping": (r.chart_grouping or "").strip(),
+                    }
+                },
             )
 
         to_update = []
@@ -222,11 +290,50 @@ def load_ficha_semanal(
             g = graficos.get(code)
             if not g:
                 continue
-            series = [{"label": label, "data": data} for label, data in series_map.items()]
-            g.config = {**(g.config or {}), "source": "excel_charts", "series": series}
+            # Heurística para que se vea "igual a Excel" (en los archivos observados):
+            # - Excel está usando BarChart con 3 series, donde "%" va en eje secundario.
+            # - Si el gráfico fuera LineChart, entonces sí conviene renderAs=line.
+            series = []
+            for label, data in series_map.items():
+                lbl = (label or "").strip()
+                is_pct = "%" in lbl
+                kind = ((chart_meta.get(code) or {}).get("excel_chart") or {}).get("kind") or ""
+                kind = str(kind)
+                if is_pct:
+                    render_as = "bar" if "BarChart" in kind else "line"
+                    y_axis = "y1"
+                else:
+                    render_as = "bar" if "BarChart" in kind else "line"
+                    y_axis = "y"
+
+                # Normalizar %: Excel puede almacenar 100% como 1.0 (formato porcentaje).
+                if is_pct:
+                    normalized = []
+                    for p in data:
+                        y = p.get("y")
+                        if isinstance(y, (int, float)) and 0 <= float(y) <= 1:
+                            y = float(y) * 100.0
+                        normalized.append({**p, "y": y})
+                    data = normalized
+
+                series.append({"label": label, "data": data, "renderAs": render_as, "yAxisID": y_axis})
+            g.config = {
+                **(g.config or {}),
+                "source": "excel_charts",
+                "series": series,
+                **(chart_meta.get(code) or {}),
+            }
+
+            # Si el nombre quedó igual al código (legacy), lo corregimos al título del Excel.
+            if (g.nombre or "").strip() == (g.codigo or "").strip():
+                # usamos el primer row que corresponda a este code
+                for r in graficas_rows:
+                    if code_from_title_and_index(r.chart_title, int(r.chart_index)) == code:
+                        g.nombre = _nombre_from_title_and_rank(r.chart_title, int(r.chart_index))[:255]
+                        break
             to_update.append(g)
         if to_update:
-            dw.DimGrafico.objects.bulk_update(to_update, ["config"])
+            dw.DimGrafico.objects.bulk_update(to_update, ["config", "nombre"])
 
     return LoadResult(
         archivo_id=str(archivo.id),

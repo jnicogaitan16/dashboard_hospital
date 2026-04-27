@@ -4,6 +4,7 @@ from datetime import date
 
 from rest_framework import serializers
 
+from apps.api.tiempo_filtros import mensaje_si_rango_fechas_invalido
 from apps.core.models import (
     DimArchivo,
     DimGrafico,
@@ -26,7 +27,7 @@ class DimArchivoSerializer(serializers.ModelSerializer):
 class DimTiempoSerializer(serializers.ModelSerializer):
     class Meta:
         model = DimTiempo
-        fields = ["id", "year", "semana_iso", "fecha_inicio", "fecha_fin"]
+        fields = ["id", "year", "semana_iso", "fecha_inicio", "fecha_fin", "metadata"]
 
 
 class SheetVersionSerializer(serializers.ModelSerializer):
@@ -108,11 +109,19 @@ class DashboardResumenSerializer(serializers.Serializer):
 class SimulacionCalcularRequestSerializer(serializers.Serializer):
     year = serializers.IntegerField(min_value=1900, max_value=2100, required=False)
     semana_iso = serializers.IntegerField(min_value=1, max_value=53, required=False)
+    fecha_desde = serializers.DateField(required=False)
+    fecha_hasta = serializers.DateField(required=False)
     servicio_id = serializers.UUIDField(required=False)
     subservicio_id = serializers.UUIDField(required=False)
 
     delta_camas_disponibles = serializers.IntegerField(required=False, default=0)
     delta_camas_ocupadas = serializers.IntegerField(required=False, default=0)
+
+    def validate(self, attrs: dict) -> dict:
+        msg = mensaje_si_rango_fechas_invalido(attrs.get("fecha_desde"), attrs.get("fecha_hasta"))
+        if msg:
+            raise serializers.ValidationError({"fecha_hasta": msg})
+        return attrs
 
 
 class SimulacionCalcularResponseRowSerializer(serializers.Serializer):

@@ -1,15 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}Ejecutivo - Hospital Bosa{% endblock %}
+{% block title %}Panel ejecutivo - Hospital Bosa{% endblock %}
 
 {% block content %}
   <div class="d-flex align-items-center justify-content-between mb-3">
-    <h1 class="h4 m-0">Ejecutivo</h1>
-    <div class="d-flex gap-2">
-      <a class="btn btn-sm btn-outline-primary" href="{% url 'admin:index' %}">Administración</a>
-      <button id="refresh" class="btn btn-sm btn-outline-secondary" type="button">Actualizar</button>
-    </div>
+    <h1 class="h4 m-0">Panel ejecutivo</h1>
+    <a class="btn btn-sm btn-outline-primary" href="{% url 'admin:index' %}">Ir a administración</a>
   </div>
+
+  {% include "dashboard/includes/filtro_periodo.html" with show_busqueda=False show_export=False %}
 
   <div class="row g-3">
     <div class="col-12 col-lg-8">
@@ -17,7 +16,7 @@
         <div class="col-12 col-md-4">
           <div class="card shadow-sm">
             <div class="card-body">
-              <div class="text-muted small">Camas disponibles</div>
+              <div class="text-muted small">Total de camas habilitadas</div>
               <div id="kpiDisp" class="display-6 fw-semibold">—</div>
             </div>
           </div>
@@ -25,7 +24,7 @@
         <div class="col-12 col-md-4">
           <div class="card shadow-sm">
             <div class="card-body">
-              <div class="text-muted small">Camas ocupadas</div>
+              <div class="text-muted small">Total de camas ocupadas</div>
               <div id="kpiOcup" class="display-6 fw-semibold">—</div>
             </div>
           </div>
@@ -33,7 +32,7 @@
         <div class="col-12 col-md-4">
           <div class="card shadow-sm">
             <div class="card-body">
-              <div class="text-muted small">Ocupación</div>
+              <div class="text-muted small">Tasa de ocupación global</div>
               <div id="kpiPct" class="display-6 fw-semibold">—</div>
             </div>
           </div>
@@ -43,15 +42,13 @@
           <div class="card shadow-sm">
             <div class="card-body">
               <div class="d-flex justify-content-between align-items-center">
-                <h2 class="h6 m-0">Ocupación (%)</h2>
+                <h2 class="h6 m-0">Distribución: camas ocupadas y libres</h2>
                 <span id="kpiSemana" class="text-muted small">—</span>
               </div>
               <div class="mt-3">
                 <canvas id="doughnut"></canvas>
               </div>
-              <p class="text-muted small mt-2 mb-0">
-                Fuente: `/api/dashboard/resumen/`.
-              </p>
+              <p class="text-muted small mt-2 mb-0" id="kpiFuente">—</p>
             </div>
           </div>
         </div>
@@ -61,18 +58,18 @@
     <div class="col-12 col-lg-4">
       <div class="card shadow-sm mb-3">
         <div class="card-body">
-          <h2 class="h6">Top 5 servicios (ocupación %)</h2>
+          <h2 class="h6">Mayor tasa de ocupación (5 bloques)</h2>
           <ol id="topServicios" class="mb-0"></ol>
         </div>
       </div>
       <div class="card shadow-sm">
         <div class="card-body">
-          <h2 class="h6">Bottom 5 servicios (ocupación %)</h2>
+          <h2 class="h6">Menor tasa de ocupación (5 bloques)</h2>
           <ol id="bottomServicios" class="mb-0"></ol>
         </div>
       </div>
-      <div class="alert alert-info mt-3 mb-0 small">
-        Top/Bottom calculado en frontend con `/api/ocupacion/` (agregado por servicio).
+      <div class="alert alert-info mt-3 mb-0 small" id="hintRankings">
+        Agrupado por <strong>gran servicio</strong>. Si el rango incluye varias semanas, las tarjetas y el gráfico circular usan la <strong>última semana del rango</strong> (misma capacidad física cada semana); los rankings usan esa misma semana para no duplicar camas.
       </div>
     </div>
   </div>
@@ -80,11 +77,12 @@
 
 {% block scripts %}
   <script>
-    const btn = document.getElementById('refresh');
+    const btn = document.getElementById('applyFiltros');
     const elDisp = document.getElementById('kpiDisp');
     const elOcup = document.getElementById('kpiOcup');
     const elPct = document.getElementById('kpiPct');
     const elSemana = document.getElementById('kpiSemana');
+    const elFuente = document.getElementById('kpiFuente');
     const topOl = document.getElementById('topServicios');
     const bottomOl = document.getElementById('bottomServicios');
 
@@ -94,30 +92,119 @@
     function fmtInt(n) { return new Intl.NumberFormat('es-CO').format(n); }
     function fmtPct(n) { return `${Number(n).toFixed(1)}%`; }
 
+    const MSJ_RANGO_FECHAS_INVALIDO =
+      'Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».';
+
+    function validarRangoFechasUI() {
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
+    }
+
+    async function respuestaJsonOError(res, fallbackMsg) {
+      if (res.ok) return res.json();
+      let msg = fallbackMsg || `Error ${res.status}`;
+      try {
+        const j = await res.json();
+        if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+        else if (j.fecha_hasta)
+          msg = Array.isArray(j.fecha_hasta) ? j.fecha_hasta.join(' ') : String(j.fecha_hasta);
+      } catch (_) {}
+      throw new Error(msg);
+    }
+
+    function resumenUrl() {
+      const url = new URL('/api/dashboard/resumen/', window.location.origin);
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d) url.searchParams.set('fecha_desde', d);
+      if (h) url.searchParams.set('fecha_hasta', h);
+      return url;
+    }
+
+    function ocupacionUrlAllPages() {
+      const url = new URL('/api/ocupacion/', window.location.origin);
+      const d = document.getElementById('fechaDesde')?.value?.trim();
+      const h = document.getElementById('fechaHasta')?.value?.trim();
+      if (d) url.searchParams.set('fecha_desde', d);
+      if (h) url.searchParams.set('fecha_hasta', h);
+      url.searchParams.set('page_size', '100');
+      return url;
+    }
+
+    /**
+     * Unifica variantes como "U+C 4", "U+C-4", "U+C  4" para no duplicar filas en el ranking.
+     */
+    function claveGranServicio(codigoRaw) {
+      const c = String(codigoRaw || '').trim();
+      if (!c) return '—';
+      const ucp = c.match(/^U\+C\s*[-.\s]*(\d+)/i);
+      if (ucp) return `U+C-${ucp[1]}`;
+      const um = c.match(/^(U-\d+)/i);
+      if (um) return um[1].replace(/^u-/i, 'U-');
+      const cm = c.match(/^(C-\d+)/i);
+      if (cm) return cm[1].replace(/^c-/i, 'C-');
+      return c.replace(/\s+/g, ' ').trim();
+    }
+
+    function etiquetaGranServicio(clave, nombresVistos) {
+      const nombres = [...nombresVistos].filter(Boolean);
+      const preferido = nombres.sort((a, b) => b.length - a.length)[0];
+      const m = /^U\+C-(\d+)$/.exec(clave);
+      if (m) return `Zona complementaria U+C (bloque ${m[1]})`;
+      const m2 = /^U-(\d+)$/.exec(clave);
+      if (m2) return `Hospitalización (bloque U-${m2[1]})`;
+      const mC = /^C-(\d+)$/.exec(clave);
+      if (mC) return `Consulta externa y afines (bloque C-${mC[1]})`;
+      if (preferido && !/^U[+-]/i.test(preferido)) return preferido;
+      return preferido || clave;
+    }
+
     function renderList(el, rows) {
       el.innerHTML = '';
       for (const r of rows) {
         const li = document.createElement('li');
-        li.textContent = `${r.servicio_nombre} — ${fmtPct(r.ocupacion_pct)}`;
+        const nombre = r.servicio_etiqueta || r.servicio_nombre || r.servicio_codigo;
+        li.textContent = `${nombre} — ${fmtPct(r.ocupacion_pct)}`;
         el.appendChild(li);
       }
     }
 
     async function loadResumen() {
-      const res = await fetch('/api/dashboard/resumen/');
-      if (!res.ok) throw new Error('No se pudo cargar resumen');
-      const data = await res.json();
+      validarRangoFechasUI();
+      const res = await fetch(resumenUrl());
+      const data = await respuestaJsonOError(res, 'No se pudo cargar resumen');
 
       const disp = Number(data.ocupacion?.camas_disponibles ?? 0);
       const ocup = Number(data.ocupacion?.camas_ocupadas ?? 0);
-      const pct = Number(data.ocupacion?.ocupacion_pct ?? 0);
+      const pctCamas = Number(data.ocupacion?.ocupacion_pct ?? 0);
+      const pctExcel = data.ocupacion?.ocupacion_pct_excel_pma != null
+        ? Number(data.ocupacion.ocupacion_pct_excel_pma)
+        : null;
+      const pctCard = pctExcel != null && !Number.isNaN(pctExcel) ? pctExcel : pctCamas;
 
       elDisp.textContent = fmtInt(disp);
       elOcup.textContent = fmtInt(ocup);
-      elPct.textContent = fmtPct(pct);
+      elPct.textContent = fmtPct(pctCard);
 
-      if (data.tiempo?.year && data.tiempo?.semana_iso) {
-        elSemana.textContent = `Semana ISO ${data.tiempo.semana_iso} / ${data.tiempo.year}`;
+      const fuente = data.ocupacion?.fuente || '—';
+      if (fuente === 'dim_grafico') {
+        elFuente.textContent =
+          'Fuente: gráficos de la ficha semanal. El diagrama resume camas ocupadas frente a libres con el mismo criterio.';
+      } else if (fuente === 'fact_ocupacion_semanal') {
+        elFuente.textContent =
+          'Fuente: tabla de ocupación de la ficha. El diagrama reproduce las mismas cifras de camas habilitadas y ocupadas.';
+      } else if (fuente === 'reps_mixto_fact_dim_grafico') {
+        elFuente.textContent =
+          'Fuente: criterio REPS (hospitalización adultos, UCI e intermedios), combinado con la ficha cargada. El diagrama contrasta camas ocupadas y libres sobre esas cifras.';
+      } else {
+        elFuente.textContent = 'Fuente: última carga de ocupación disponible para la semana indicada.';
+      }
+
+      if (data.periodo?.semanas_incluidas > 1) {
+        elSemana.textContent = `${data.periodo.semanas_incluidas} semanas (${data.periodo.fecha_inicio_min} — ${data.periodo.fecha_fin_max})`;
+      } else if (data.tiempo?.year && data.tiempo?.semana_iso) {
+        elSemana.textContent = `Semana ${data.tiempo.semana_iso} de ${data.tiempo.year}`;
       } else {
         elSemana.textContent = '—';
       }
@@ -136,41 +223,62 @@
       return data;
     }
 
-    async function loadTopBottom(tiempo) {
-      const url = new URL('/api/ocupacion/', window.location.origin);
-      if (tiempo?.year) url.searchParams.set('year', tiempo.year);
-      if (tiempo?.semana_iso) url.searchParams.set('semana_iso', tiempo.semana_iso);
-      url.searchParams.set('page_size', '1000');
-
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('No se pudo cargar ocupación');
-      const data = await res.json();
-
-      const items = Array.isArray(data) ? data : (data.results || []);
-      const byServicio = new Map();
+    async function loadTopBottom(resumen) {
+      validarRangoFechasUI();
+      const items = [];
+      let url = ocupacionUrlAllPages();
+      if (resumen?.periodo?.semanas_incluidas > 1 && resumen.tiempo?.fecha_inicio && resumen.tiempo?.fecha_fin) {
+        url.searchParams.delete('fecha_desde');
+        url.searchParams.delete('fecha_hasta');
+        url.searchParams.set('fecha_desde', String(resumen.tiempo.fecha_inicio).slice(0, 10));
+        url.searchParams.set('fecha_hasta', String(resumen.tiempo.fecha_fin).slice(0, 10));
+      }
+      url.searchParams.set('page', '1');
+      while (true) {
+        const res = await fetch(url);
+        const data = await respuestaJsonOError(res, 'No se pudo cargar ocupación');
+        const chunk = Array.isArray(data) ? data : (data.results || []);
+        items.push(...chunk);
+        if (!data.next || chunk.length === 0) break;
+        url = new URL(data.next);
+        if (items.length > 200000) break;
+      }
+      const byClave = new Map();
       for (const it of items) {
-        const sid = it.servicio;
+        const codigoRaw = (it.servicio_codigo || it.servicio || '').toString();
+        const clave = claveGranServicio(codigoRaw);
         const disp = Number(it.camas_disponibles || 0);
         const ocup = Number(it.camas_ocupadas || 0);
-        const nombre = it.servicio_nombre || sid;
-        const acc = byServicio.get(sid) || { servicio_id: sid, servicio_nombre: nombre, disp: 0, ocup: 0 };
+        const nombre = (it.servicio_nombre || codigoRaw || '').trim();
+        let acc = byClave.get(clave);
+        if (!acc) {
+          acc = { clave, nombres: new Set(), disp: 0, ocup: 0 };
+          byClave.set(clave, acc);
+        }
+        if (nombre) acc.nombres.add(nombre);
         acc.disp += disp;
         acc.ocup += ocup;
-        byServicio.set(sid, acc);
       }
-      const rows = [...byServicio.values()].map(r => ({
-        ...r,
+      const rows = [...byClave.values()].map(r => ({
+        servicio_codigo: r.clave,
+        servicio_etiqueta: etiquetaGranServicio(r.clave, r.nombres),
+        disp: r.disp,
+        ocup: r.ocup,
         ocupacion_pct: r.disp <= 0 ? 0 : (r.ocup / r.disp) * 100
       }));
       rows.sort((a,b) => b.ocupacion_pct - a.ocupacion_pct);
 
-      renderList(topOl, rows.slice(0,5));
-      renderList(bottomOl, rows.slice(-5).reverse());
+      const top = rows.slice(0, 5);
+      const asc = [...rows].sort((a, b) => a.ocupacion_pct - b.ocupacion_pct);
+      const bottom = asc.slice(0, Math.min(5, asc.length));
+
+      renderList(topOl, top);
+      renderList(bottomOl, bottom);
     }
 
     async function loadAll() {
       const resumen = await loadResumen();
-      await loadTopBottom(resumen.tiempo);
+      await loadTopBottom(resumen);
     }
 
     btn.addEventListener('click', () => loadAll().catch(err => alert(err.message)));
