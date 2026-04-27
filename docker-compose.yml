@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: hospital_bosa_dashboard
+      POSTGRES_USER: hospital_bosa_dashboard
+      POSTGRES_PASSWORD: hospital_bosa_dashboard
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata_hospital_bosa_dashboard:/var/lib/postgresql/data
+
+volumes:
+  pgdata_hospital_bosa_dashboard:

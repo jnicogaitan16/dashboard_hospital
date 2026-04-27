@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+
+{% block title %}Prospección - Hospital Bosa{% endblock %}
+
+{% block content %}
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <h1 class="h4 m-0">Prospección</h1>
+    <div class="d-flex gap-2">
+      <button id="reset" class="btn btn-sm btn-outline-secondary" type="button">Restablecer</button>
+      <button id="simulate" class="btn btn-sm btn-primary" type="button">Recalcular</button>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-12 col-lg-4">
+      <div class="card shadow-sm">
+        <div class="card-body">
+          <div class="alert alert-info small mb-3">
+            Esta vista **no persiste** y **no llama backend** para el recalculo. Solo carga datos base una vez desde `/api/dashboard/resumen/` + `/api/ocupacion/`.
+          </div>
+
+          <label class="form-label" for="deltaOcupadas">Δ Camas ocupadas</label>
+          <input class="form-range" id="deltaOcupadas" type="range" min="-50" max="50" step="1" />
+          <div class="d-flex justify-content-between small text-muted">
+            <span>-50</span><span id="valO">0</span><span>+50</span>
+          </div>
+
+          <label class="form-label mt-3" for="deltaDisponibles">Δ Camas disponibles</label>
+          <input class="form-range" id="deltaDisponibles" type="range" min="-50" max="50" step="1" />
+          <div class="d-flex justify-content-between small text-muted">
+            <span>-50</span><span id="valD">0</span><span>+50</span>
+          </div>
+
+          <label class="form-label mt-3" for="persist">Guardar ajustes en este navegador</label>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="persist" checked />
+            <label class="form-check-label" for="persist">Usar localStorage</label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-12 col-lg-8">
+      <div class="card shadow-sm">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-center">
+            <h2 class="h6 m-0">Ocupación simulada (%)</h2>
+            <span id="scope" class="text-muted small">—</span>
+          </div>
+          <div class="mt-3">
+            <canvas id="chart"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    const ctx = document.getElementById('chart');
+    const deltaO = document.getElementById('deltaOcupadas');
+    const deltaD = document.getElementById('deltaDisponibles');
+    const btn = document.getElementById('simulate');
+    const resetBtn = document.getElementById('reset');
+    const persist = document.getElementById('persist');
+    const valO = document.getElementById('valO');
+    const valD = document.getElementById('valD');
+    const scope = document.getElementById('scope');
+    let baseRows = [];
+    let chart;
+
+    function pct(ocup, disp) {
+      if (disp <= 0) return 0;
+      return (ocup / disp) * 100;
+    }
+
+    function render(rows) {
+      const labels = rows.map(r => r.fecha_inicio);
+      const data = rows.map(r => Number(r.ocupacion_pct));
+      if (chart) chart.destroy();
+      chart = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets: [{ label: 'Ocupación (%) simulada', data, borderWidth: 2, tension: 0.25 }] },
+        options: { responsive: true, scales: { y: { beginAtZero: true, max: 100 } } }
+      });
+    }
+
+    function simulate() {
+      const dO = Number(deltaO.value || 0);
+      const dD = Number(deltaD.value || 0);
+      valO.textContent = String(dO);
+      valD.textContent = String(dD);
+      if (persist.checked) {
+        localStorage.setItem('hb_prospeccion_deltaO', String(dO));
+        localStorage.setItem('hb_prospeccion_deltaD', String(dD));
+        localStorage.setItem('hb_prospeccion_persist', '1');
+      }
+
+      const rows = baseRows.map(r => {
+        const ocup = Math.max(0, Number(r.camas_ocupadas) + dO);
+        const disp = Math.max(0, Number(r.camas_disponibles) + dD);
+        return {
+          ...r,
+          camas_ocupadas: ocup,
+          camas_disponibles: disp,
+          ocupacion_pct: Number(pct(ocup, disp).toFixed(3))
+        };
+      });
+      render(rows);
+    }
+
+    async function load() {
+      const resumenRes = await fetch('/api/dashboard/resumen/');
+      if (!resumenRes.ok) throw new Error('No se pudo cargar resumen');
+      const resumen = await resumenRes.json();
+      const t = resumen.tiempo;
+      if (t?.year && t?.semana_iso) {
+        scope.textContent = `Semana ISO ${t.semana_iso} / ${t.year}`;
+      }
+
+      const url = new URL('/api/ocupacion/', window.location.origin);
+      if (t?.year) url.searchParams.set('year', t.year);
+      if (t?.semana_iso) url.searchParams.set('semana_iso', t.semana_iso);
+      url.searchParams.set('page_size', '1000');
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('No se pudo cargar ocupación base');
+      const data = await res.json();
+      const items = Array.isArray(data) ? data : (data.results || []);
+
+      // agregamos por semana (fecha_inicio) para prospección ejecutiva
+      const byWeek = new Map();
+      for (const it of items) {
+        const key = it.tiempo?.fecha_inicio || '—';
+        const acc = byWeek.get(key) || { fecha_inicio: key, camas_disponibles: 0, camas_ocupadas: 0 };
+        acc.camas_disponibles += Number(it.camas_disponibles || 0);
+        acc.camas_ocupadas += Number(it.camas_ocupadas || 0);
+        byWeek.set(key, acc);
+      }
+      baseRows = [...byWeek.values()].sort((a,b) => String(a.fecha_inicio).localeCompare(String(b.fecha_inicio)));
+      for (const r of baseRows) {
+        r.ocupacion_pct = Number(pct(r.camas_ocupadas, r.camas_disponibles).toFixed(3));
+      }
+
+      // restaurar sliders desde localStorage
+      const usePersist = localStorage.getItem('hb_prospeccion_persist') === '1';
+      persist.checked = usePersist;
+      if (usePersist) {
+        deltaO.value = localStorage.getItem('hb_prospeccion_deltaO') || '0';
+        deltaD.value = localStorage.getItem('hb_prospeccion_deltaD') || '0';
+      } else {
+        deltaO.value = '0';
+        deltaD.value = '0';
+      }
+      render(baseRows);
+      simulate();
+    }
+
+    btn.addEventListener('click', () => simulate());
+    deltaO.addEventListener('input', () => { valO.textContent = deltaO.value; if (!persist.checked) simulate(); });
+    deltaD.addEventListener('input', () => { valD.textContent = deltaD.value; if (!persist.checked) simulate(); });
+    resetBtn.addEventListener('click', () => {
+      deltaO.value = '0';
+      deltaD.value = '0';
+      localStorage.removeItem('hb_prospeccion_deltaO');
+      localStorage.removeItem('hb_prospeccion_deltaD');
+      localStorage.removeItem('hb_prospeccion_persist');
+      persist.checked = true;
+      simulate();
+    });
+    load().catch(err => alert(err.message));
+  </script>
+{% endblock %}

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+
+{% block title %}Gráficos - Hospital Bosa{% endblock %}
+
+{% block content %}
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <h1 class="h4 m-0">Gráficos</h1>
+    <button id="refresh" class="btn btn-sm btn-outline-secondary" type="button">Actualizar</button>
+  </div>
+
+  <div id="warning" class="alert alert-warning d-none"></div>
+
+  <div id="grid" class="row g-3"></div>
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    const grid = document.getElementById('grid');
+    const warning = document.getElementById('warning');
+    const btn = document.getElementById('refresh');
+
+    const charts = new Map();
+
+    function createCard(codigo, nombre) {
+      const col = document.createElement('div');
+      col.className = 'col-12 col-lg-6';
+      col.innerHTML = `
+        <div class="card shadow-sm">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start">
+              <div>
+                <div class="text-muted small">${codigo}</div>
+                <h2 class="h6 m-0">${nombre}</h2>
+              </div>
+            </div>
+            <div class="mt-3">
+              <canvas id="c_${codigo}"></canvas>
+            </div>
+          </div>
+        </div>
+      `;
+      return col;
+    }
+
+    async function loadGraficos() {
+      const res = await fetch('/api/graficos/');
+      if (!res.ok) throw new Error('No se pudo cargar dim_grafico');
+      const list = await res.json();
+
+      const top11 = list.slice(0, 11);
+      grid.innerHTML = '';
+      warning.classList.add('d-none');
+
+      if (top11.length < 11) {
+        warning.textContent = `Solo hay ${top11.length} gráficos configurados en dim_grafico. Se esperaban 11.`;
+        warning.classList.remove('d-none');
+      }
+
+      for (const g of top11) {
+        grid.appendChild(createCard(g.codigo, g.nombre));
+      }
+
+      for (const g of top11) {
+        await loadDatosGrafico(g.codigo);
+      }
+    }
+
+    async function loadDatosGrafico(codigo) {
+      const res = await fetch(`/api/graficos/${encodeURIComponent(codigo)}/datos/`);
+      if (!res.ok) throw new Error(`No se pudo cargar datos del gráfico ${codigo}`);
+      const payload = await res.json();
+      const series = payload.series || [];
+
+      const ctx = document.getElementById(`c_${codigo}`);
+      if (!ctx) return;
+      const labels = (series[0]?.data || []).map(p => p.x);
+
+      const datasets = series.map(s => ({
+        label: s.label,
+        data: (s.data || []).map(p => Number(p.y)),
+        borderWidth: 2,
+        tension: 0.25
+      }));
+
+      if (charts.has(codigo)) charts.get(codigo).destroy();
+      const ch = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          scales: { y: { beginAtZero: true } }
+        }
+      });
+      charts.set(codigo, ch);
+    }
+
+    btn.addEventListener('click', () => loadGraficos().catch(err => alert(err.message)));
+    loadGraficos().catch(err => alert(err.message));
+  </script>
+{% endblock %}
+

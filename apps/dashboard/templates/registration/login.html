@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block title %}Ingreso - Hospital Bosa{% endblock %}
+
+{% block content %}
+  <div class="row justify-content-center">
+    <div class="col-12 col-md-6 col-lg-5">
+      <div class="card shadow-sm">
+        <div class="card-body p-4">
+          <h1 class="h4 mb-3">Ingreso</h1>
+          {% if form.errors %}
+            <div class="alert alert-danger">Usuario o contraseña inválidos.</div>
+          {% endif %}
+          <form method="post">
+            {% csrf_token %}
+            <div class="mb-3">
+              <label class="form-label" for="id_username">Usuario</label>
+              <input class="form-control" type="text" name="username" autofocus required id="id_username" />
+            </div>
+            <div class="mb-3">
+              <label class="form-label" for="id_password">Contraseña</label>
+              <input class="form-control" type="password" name="password" required id="id_password" />
+            </div>
+            <input type="hidden" name="next" value="{{ next }}" />
+            <button class="btn btn-primary w-100" type="submit">Entrar</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endblock %}

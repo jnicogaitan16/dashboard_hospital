@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+
+{% block title %}Detalle - Hospital Bosa{% endblock %}
+
+{% block content %}
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <h1 class="h4 m-0">Detalle</h1>
+    <div class="d-flex gap-2">
+      <button id="exportCsv" class="btn btn-sm btn-outline-primary" type="button">Exportar CSV</button>
+      <button id="applyFilters" class="btn btn-sm btn-primary" type="button">Aplicar</button>
+    </div>
+  </div>
+
+  <div class="card shadow-sm mb-3">
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-12 col-md-3">
+          <label class="form-label" for="year">Año</label>
+          <input class="form-control" id="year" type="number" placeholder="2026" />
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label" for="week">Semana ISO</label>
+          <input class="form-control" id="week" type="number" min="1" max="53" placeholder="1" />
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label" for="q">Búsqueda</label>
+          <input class="form-control" id="q" placeholder="Servicio / Subservicio" />
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label" for="pageSize">Tamaño página</label>
+          <select class="form-select" id="pageSize">
+            <option value="10">10</option>
+            <option value="25" selected>25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="card-body">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="text-muted small" id="status">—</div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Paginación">
+          <button id="prev" class="btn btn-outline-secondary" type="button">Anterior</button>
+          <button id="next" class="btn btn-outline-secondary" type="button">Siguiente</button>
+        </div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table table-sm table-striped align-middle">
+          <thead>
+            <tr>
+              <th>Semana</th>
+              <th>Servicio</th>
+              <th>Subservicio</th>
+              <th class="text-end">Disponibles</th>
+              <th class="text-end">Ocupadas</th>
+              <th class="text-end">Ocupación %</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    const els = {
+      year: document.getElementById('year'),
+      week: document.getElementById('week'),
+      q: document.getElementById('q'),
+      pageSize: document.getElementById('pageSize'),
+      apply: document.getElementById('applyFilters'),
+      exportCsv: document.getElementById('exportCsv'),
+      prev: document.getElementById('prev'),
+      next: document.getElementById('next'),
+      tbody: document.getElementById('tbody'),
+      status: document.getElementById('status'),
+    };
+
+    let currentPage = 1;
+    let lastResponse = null;
+
+    function fmtInt(n) { return new Intl.NumberFormat('es-CO').format(n); }
+    function fmtPct(n) { return `${Number(n).toFixed(1)}%`; }
+
+    function buildUrl(page) {
+      const url = new URL('/api/ocupacion/', window.location.origin);
+      url.searchParams.set('page', String(page));
+      url.searchParams.set('page_size', els.pageSize.value);
+      const year = els.year.value.trim();
+      const week = els.week.value.trim();
+      const q = els.q.value.trim();
+      if (year) url.searchParams.set('year', year);
+      if (week) url.searchParams.set('semana_iso', week);
+      if (q) url.searchParams.set('q', q);
+      return url;
+    }
+
+    function render(rows) {
+      els.tbody.innerHTML = '';
+      for (const r of rows) {
+        const tr = document.createElement('tr');
+        const week = r.tiempo?.semana_iso ? `W${String(r.tiempo.semana_iso).padStart(2,'0')} ${r.tiempo.year}` : '—';
+        tr.innerHTML = `
+          <td>${week}</td>
+          <td><div class="fw-semibold">${r.servicio_nombre || ''}</div><div class="text-muted small">${r.servicio_codigo || ''}</div></td>
+          <td><div class="fw-semibold">${r.subservicio_nombre || ''}</div><div class="text-muted small">${r.subservicio_codigo || ''}</div></td>
+          <td class="text-end">${fmtInt(r.camas_disponibles || 0)}</td>
+          <td class="text-end">${fmtInt(r.camas_ocupadas || 0)}</td>
+          <td class="text-end">${fmtPct(r.ocupacion_pct || 0)}</td>
+        `;
+        els.tbody.appendChild(tr);
+      }
+    }
+
+    async function load(page) {
+      const res = await fetch(buildUrl(page));
+      if (!res.ok) throw new Error('No se pudo cargar ocupación');
+      const data = await res.json();
+      lastResponse = data;
+
+      const rows = Array.isArray(data) ? data : (data.results || []);
+      render(rows);
+
+      const count = data.count ?? rows.length;
+      const pageSize = Number(els.pageSize.value);
+      const totalPages = data.count ? Math.ceil(count / pageSize) : (rows.length < pageSize ? page : page + 1);
+      els.status.textContent = `Página ${page} — ${rows.length} filas${data.count !== undefined ? ` de ${count}` : ''}`;
+
+      els.prev.disabled = page <= 1;
+      els.next.disabled = data.next === null ? (rows.length < pageSize) : false;
+      currentPage = page;
+    }
+
+    function toCsv(rows) {
+      const header = ['year','semana_iso','servicio_codigo','servicio_nombre','subservicio_codigo','subservicio_nombre','camas_disponibles','camas_ocupadas','ocupacion_pct'];
+      const lines = [header.join(',')];
+      for (const r of rows) {
+        const row = [
+          r.tiempo?.year ?? '',
+          r.tiempo?.semana_iso ?? '',
+          r.servicio_codigo ?? '',
+          (r.servicio_nombre ?? '').replaceAll('"','""'),
+          r.subservicio_codigo ?? '',
+          (r.subservicio_nombre ?? '').replaceAll('"','""'),
+          r.camas_disponibles ?? 0,
+          r.camas_ocupadas ?? 0,
+          r.ocupacion_pct ?? 0,
+        ];
+        lines.push(row.map(v => typeof v === 'string' ? `"${v}"` : String(v)).join(','));
+      }
+      return lines.join('\n');
+    }
+
+    async function exportAllCsv() {
+      // Exporta con el mismo filtro, iterando páginas hasta agotar.
+      const pageSize = 500;
+      const urlBase = new URL('/api/ocupacion/', window.location.origin);
+      urlBase.searchParams.set('page_size', String(pageSize));
+      const year = els.year.value.trim();
+      const week = els.week.value.trim();
+      const q = els.q.value.trim();
+      if (year) urlBase.searchParams.set('year', year);
+      if (week) urlBase.searchParams.set('semana_iso', week);
+      if (q) urlBase.searchParams.set('q', q);
+
+      let page = 1;
+      const out = [];
+      while (true) {
+        const url = new URL(urlBase);
+        url.searchParams.set('page', String(page));
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('No se pudo exportar CSV');
+        const data = await res.json();
+        const rows = Array.isArray(data) ? data : (data.results || []);
+        out.push(...rows);
+        if (!data.next || rows.length === 0) break;
+        page += 1;
+        if (page > 200) break; // guardrail
+      }
+
+      const csv = toCsv(out);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'ocupacion_detalle.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    els.apply.addEventListener('click', () => load(1).catch(err => alert(err.message)));
+    els.prev.addEventListener('click', () => load(Math.max(1, currentPage - 1)).catch(err => alert(err.message)));
+    els.next.addEventListener('click', () => load(currentPage + 1).catch(err => alert(err.message)));
+    els.pageSize.addEventListener('change', () => load(1).catch(err => alert(err.message)));
+    els.exportCsv.addEventListener('click', () => exportAllCsv().catch(err => alert(err.message)));
+
+    load(1).catch(err => alert(err.message));
+  </script>
+{% endblock %}
+
