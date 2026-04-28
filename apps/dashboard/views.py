@@ -22,3 +22,13 @@ def graficos(request):
 @login_required
 def prospeccion(request):
     return render(request, "dashboard/prospeccion.html")
+
+
+@login_required
+def vista5_avisos(request):
+    return render(request, "dashboard/vista5_avisos.html")
+
+
+@login_required
+def vista6_eficiencia(request):
+    return render(request, "dashboard/vista6_eficiencia.html")

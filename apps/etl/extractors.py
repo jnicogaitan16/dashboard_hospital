@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Iterable
 
 from openpyxl import load_workbook
@@ -272,6 +273,176 @@ class GraficoSerieRow:
     valor: float | None
 
 
+def _norm_cat_chart(s: str) -> str:
+    s = _cell_str(s).lower()
+    s = " ".join(s.split())
+    return s
+
+
+def _serie_es_pct_graficas(serie_name: str) -> bool:
+    u = _cell_str(serie_name).upper()
+    return "%" in u or "PORCENTAJE" in u
+
+
+def _serie_es_disp_graficas(serie_name: str) -> bool:
+    u = _cell_str(serie_name).upper()
+    if _serie_es_pct_graficas(serie_name):
+        return False
+    if "OCUP" in u:
+        return False
+    return "DISPONIBLE" in u or "INFRA" in u
+
+
+def _serie_es_ocup_graficas(serie_name: str) -> bool:
+    u = _cell_str(serie_name).upper()
+    if _serie_es_pct_graficas(serie_name):
+        return False
+    return "OCUP" in u
+
+
+def _titulo_chart_es_servicio_urgencias(chart_title: str) -> bool:
+    t = _cell_str(chart_title).upper()
+    return "SERVICIO" in t and "URGENCIAS" in t
+
+
+def _resolve_graficas_sheet_name(wb: Any) -> str:
+    """Acepta ``GRAFICAS ``, ``GRAFICAS``, ``  GRAFICAS  `` y variantes."""
+    if "GRAFICAS " in wb.sheetnames:
+        return "GRAFICAS "
+    for n in wb.sheetnames:
+        if "".join(_cell_str(n).upper().split()) == "GRAFICAS":
+            return n
+    raise ValueError('No existe una hoja llamada "GRAFICAS" (con o sin espacio final).')
+
+
+def _servicio_urgencias_tabla_map(ws: Any) -> dict[str, tuple[float | None, float | None]] | None:
+    """
+    Localiza el bloque tabular SERVICIO URGENCIAS en la hoja GRAFICAS y devuelve
+    descripción normalizada -> (disponibles, ocupados).
+
+    Cuando Excel enlaza mal la serie «ocupación» al mismo rango que «disponible»,
+    el gráfico y openpyxl repiten valores; contra la tabla fuente recuperamos ocupación correcta.
+
+    Importante: no usar solo ``ws.max_column`` para acotar el barrido: en archivos reales
+    la tabla puede estar en columnas U–W y ``max_column`` quedar demasiado pequeño.
+    """
+    max_r = min(int(getattr(ws, "max_row", None) or 200), 250)
+    # Barrer siempre hasta ~columna CZ: tablas de gráficos suelen estar a la derecha.
+    dim_c = int(getattr(ws, "max_column", None) or 0)
+    max_c = max(104, min(dim_c + 20, 120))
+
+    header_row_idx: int | None = None
+    col_descr = col_disp = col_ocup = None
+
+    def _fila_tiene_encabezados_urgencias(r: int) -> tuple[int | None, int | None, int | None]:
+        disp_c = ocup_c = descr_c = None
+        for c in range(1, max_c + 1):
+            v = _cell_str(ws.cell(row=r, column=c).value)
+            if not v:
+                continue
+            u = v.upper()
+            if "DESCRIPC" in u:
+                descr_c = c
+            elif "DISPONIBLE" in u and ("INFRA" in u or "INFRAESTRUCTURA" in u):
+                disp_c = c
+            elif "OCUP" in u and ("SUBRED" in u or "SUROC" in u or "SUROCC" in u):
+                ocup_c = c
+        if disp_c is None or ocup_c is None:
+            return None, None, None
+        if descr_c is None:
+            left = min(int(disp_c), int(ocup_c))
+            if left > 1:
+                descr_c = left - 1
+        return descr_c, disp_c, ocup_c
+
+    for r in range(1, max_r + 1):
+        descr_c, disp_c, ocup_c = _fila_tiene_encabezados_urgencias(r)
+        if descr_c is not None and disp_c is not None and ocup_c is not None:
+            header_row_idx = r
+            col_descr = descr_c
+            col_disp = disp_c
+            col_ocup = ocup_c
+            break
+
+    if header_row_idx is None:
+        return None
+
+    out: dict[str, tuple[float | None, float | None]] = {}
+    blanks = 0
+    for r in range(header_row_idx + 1, header_row_idx + 60):
+        desc = _cell_str(ws.cell(row=r, column=int(col_descr)).value)
+        if len(desc) < 2:
+            blanks += 1
+            if blanks >= 4:
+                break
+            continue
+        blanks = 0
+        d = _as_number(ws.cell(row=r, column=int(col_disp)).value)
+        o = _as_number(ws.cell(row=r, column=int(col_ocup)).value)
+        out[_norm_cat_chart(desc)] = (d, o)
+
+    return out if out else None
+
+
+def _grafico_rows_override_desde_tabla_urgencias(
+    ws: Any,
+    chart_title: str,
+    chart_index: int,
+    chart_kind: str,
+    chart_grouping: str,
+    sheet_name: str,
+    rows_flat: list[GraficoSerieRow],
+) -> list[GraficoSerieRow]:
+    """Reemplaza valores de un único chart si existe tabla SERVICIO URGENCIAS en la hoja."""
+    if not _titulo_chart_es_servicio_urgencias(chart_title):
+        return rows_flat
+
+    tabla = _servicio_urgencias_tabla_map(ws)
+    if not tabla:
+        return rows_flat
+
+    def nuevo_valor(serie_name: str, cat: str) -> float | None:
+        cat_n = _norm_cat_chart(cat)
+        cand = tabla.get(cat_n)
+        if cand is None:
+            for k_tab, tup in tabla.items():
+                if k_tab and (k_tab in cat_n or cat_n in k_tab):
+                    cand = tup
+                    break
+        if cand is None:
+            return None
+        disp, ocup = cand
+        if _serie_es_pct_graficas(serie_name):
+            if disp is None or ocup is None or disp <= 0:
+                return None
+            return float((Decimal(str(ocup)) / Decimal(str(disp))) * Decimal("100"))
+        if _serie_es_disp_graficas(serie_name):
+            return float(disp) if disp is not None else None
+        if _serie_es_ocup_graficas(serie_name):
+            return float(ocup) if ocup is not None else None
+        return None
+
+    nuevo: list[GraficoSerieRow] = []
+    for row in rows_flat:
+        nv = nuevo_valor(row.serie_name, row.categoria)
+        if nv is None:
+            nuevo.append(row)
+        else:
+            nuevo.append(
+                GraficoSerieRow(
+                    sheet_name=sheet_name,
+                    chart_title=row.chart_title,
+                    chart_index=row.chart_index,
+                    chart_kind=chart_kind,
+                    chart_grouping=chart_grouping,
+                    serie_name=row.serie_name,
+                    categoria=row.categoria,
+                    valor=nv,
+                )
+            )
+    return nuevo
+
+
 def _iter_chart_title(chart: Any) -> str:
     t = getattr(chart, "title", None)
     if t is None:
@@ -325,10 +496,8 @@ class ExtractorGraficas:
 
     def extract(self, xlsx_path: str) -> list[GraficoSerieRow]:
         wb = load_workbook(xlsx_path, read_only=False, data_only=True)
-        if self.sheet_name not in wb.sheetnames:
-            raise ValueError(f'No existe la hoja requerida "{self.sheet_name}"')
-
-        ws = wb[self.sheet_name]
+        sheet_resuelto = _resolve_graficas_sheet_name(wb)
+        ws = wb[sheet_resuelto]
         charts: Iterable[Any] = getattr(ws, "_charts", []) or []
 
         rows: list[GraficoSerieRow] = []
@@ -336,6 +505,7 @@ class ExtractorGraficas:
             title = _iter_chart_title(chart) or "SIN_TITULO"
             chart_kind = getattr(chart, "__class__", type("X", (), {})).__name__ or ""
             chart_grouping = _cell_str(getattr(chart, "grouping", "") or "")
+            chunk: list[GraficoSerieRow] = []
             for s in getattr(chart, "series", []) or []:
                 serie_name = ""
                 try:
@@ -372,9 +542,9 @@ class ExtractorGraficas:
                 for i in range(n):
                     categoria = _cell_str(cats[i] if i < len(cats) else i + 1)
                     valor = _as_number(vals[i] if i < len(vals) else None)
-                    rows.append(
+                    chunk.append(
                         GraficoSerieRow(
-                            sheet_name=self.sheet_name,
+                            sheet_name=sheet_resuelto,
                             chart_title=title,
                             chart_index=chart_index,
                             chart_kind=chart_kind,
@@ -384,6 +554,10 @@ class ExtractorGraficas:
                             valor=valor,
                         )
                     )
+            chunk = _grafico_rows_override_desde_tabla_urgencias(
+                ws, title, chart_index, chart_kind, chart_grouping, sheet_resuelto, chunk
+            )
+            rows.extend(chunk)
 
         return rows
 

@@ -73,10 +73,24 @@ python manage.py cargar_ficha_semanal \
   --fecha-fin 2026-01-09
 ```
 
+### 5b) Cargar todas las fichas del directorio `uploads/` (lote)
+
+Deriva automáticamente `fecha_inicio/fecha_fin` y la semana ISO desde el nombre del archivo.
+
+```bash
+python manage.py cargar_fichas_lote --dir uploads
+```
+
+Con Adenda 01:
+
+```bash
+python manage.py cargar_fichas_lote --dir uploads --con-adenda
+```
+
 ### 6) Ejecutar servidor
 
 ```bash
-python manage.py runserver
+
 ```
 
 ## Dashboard (URLs)
@@ -110,7 +124,7 @@ python manage.py runserver
 
 ### Verificación de coherencia de datos
 
-El extractor (`apps/etl/extractors.py`) lee para cada chart:
+Elpython manage.py runserver extractor (`apps/etl/extractors.py`) lee para cada chart:
 
 - `chart.title`
 - series (`series.title`)
