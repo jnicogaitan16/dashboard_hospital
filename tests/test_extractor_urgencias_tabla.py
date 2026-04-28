@@ -7,6 +7,7 @@ from apps.etl.extractors import (
     GraficoSerieRow,
     _grafico_rows_override_desde_tabla_urgencias,
     _servicio_urgencias_tabla_map,
+    _servicio_urgencias_tabla_resolver,
 )
 
 
@@ -66,6 +67,24 @@ def test_servicio_urgencias_tabla_map_basico():
     assert m is not None
     assert m["consultorio de valoración adultos"] == (4.0, 2.0)
     assert m["triage adultos"] == (3.0, 3.0)
+
+
+def test_resolver_encuentra_por_coincidencia_de_etiqueta_sin_depender_del_header():
+    """Tabla dispersa en la hoja (otra zona); fila tipo encabezado no debe ser la primera coincidencia global."""
+    wb = Workbook()
+    ws = wb.active
+
+    ws.cell(row=40, column=21, value="Consultorio de valoración adultos")
+    ws.cell(row=40, column=22, value=4)
+    ws.cell(row=40, column=23, value=2)
+
+    m = _servicio_urgencias_tabla_resolver(
+        ws,
+        ["Consultorio de valoración adultos"],
+    )
+
+    assert m is not None
+    assert m["consultorio de valoración adultos"] == (4.0, 2.0)
 
 
 def test_override_reemplaza_ocup_pct_desde_tabla():

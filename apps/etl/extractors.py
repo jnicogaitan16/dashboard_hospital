@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from openpyxl import load_workbook
 
@@ -384,6 +384,60 @@ def _servicio_urgencias_tabla_map(ws: Any) -> dict[str, tuple[float | None, floa
     return out if out else None
 
 
+def _servicio_urgencias_tabla_por_coincidencia_etiquetas(
+    ws: Any,
+    categorias_grafico: Sequence[str],
+) -> dict[str, tuple[float | None, float | None]]:
+    """
+    Para cada texto de categoría del gráfico, busca en la hoja una celda cuyo
+    contenido coincida y toma como (disponible, ocupación) los **dos valores
+    numéricos a la derecha** (típicamente columnas infraestructura / subred).
+
+    Evita depender únicamente de la fila de encabezados: en libros grandes la
+    primera tabla que coincide por columnas puede no ser Servicio Urgencias.
+    """
+    wanted_full = {_norm_cat_chart(_cell_str(x)) for x in categorias_grafico if _cell_str(x)}
+    if not wanted_full:
+        return {}
+
+    max_r = min(int(getattr(ws, "max_row", None) or 280), 320)
+    max_c_scan = max(104, min(int(getattr(ws, "max_column", None) or 40) + 40, 120))
+
+    out: dict[str, tuple[float | None, float | None]] = {}
+
+    for r in range(1, max_r + 1):
+        for c in range(1, max_c_scan - 2):
+            raw = ws.cell(row=r, column=c).value
+            v = _cell_str(raw)
+            if len(v) < 3:
+                continue
+            vn = _norm_cat_chart(v)
+            if vn not in wanted_full or vn in out:
+                continue
+
+            d = _as_number(ws.cell(row=r, column=c + 1).value)
+            oc = _as_number(ws.cell(row=r, column=c + 2).value)
+            if d is None and oc is None:
+                continue
+            out[vn] = (d, oc)
+
+    return out
+
+
+def _servicio_urgencias_tabla_resolver(
+    ws: Any,
+    categorias_grafico: Sequence[str],
+) -> dict[str, tuple[float | None, float | None]] | None:
+    """
+    Combina detección por fila de encabezados y búsqueda por etiqueta de fila.
+    Prioridad: valores hallados por coincidencia exacta/fila (sobrescriben el mapa por cabecera).
+    """
+    por_hdr = _servicio_urgencias_tabla_map(ws) or {}
+    por_lbl = _servicio_urgencias_tabla_por_coincidencia_etiquetas(ws, categorias_grafico)
+    merged = {**por_hdr, **por_lbl}
+    return merged if merged else None
+
+
 def _grafico_rows_override_desde_tabla_urgencias(
     ws: Any,
     chart_title: str,
@@ -397,7 +451,8 @@ def _grafico_rows_override_desde_tabla_urgencias(
     if not _titulo_chart_es_servicio_urgencias(chart_title):
         return rows_flat
 
-    tabla = _servicio_urgencias_tabla_map(ws)
+    cats_graf = list(dict.fromkeys(r.categoria for r in rows_flat if _cell_str(r.categoria)))
+    tabla = _servicio_urgencias_tabla_resolver(ws, cats_graf)
     if not tabla:
         return rows_flat
 
