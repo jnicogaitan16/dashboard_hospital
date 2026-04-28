@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Avisos por Servicio{% endblock %}
+
+{% block content %}
+<h2>Avisos por Servicio</h2>
+
+{% include "dashboard/includes/filtro_periodo.html" with show_busqueda=False show_export=False %}
+
+<div class="row mb-4">
+  <div class="col-md-4">
+    <div class="card text-bg-primary">
+      <div class="card-body">
+        <h6>Registrados</h6>
+        <h2 id="kpi-registrados">—</h2>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card text-bg-success">
+      <div class="card-body">
+        <h6>Atendidos</h6>
+        <h2 id="kpi-atendidos">—</h2>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card" id="kpi-pendientes-card">
+      <div class="card-body">
+        <h6>Pendientes</h6>
+        <h2 id="kpi-pendientes">—</h2>
+      </div>
+    </div>
+  </div>
+</div>
+
+<table class="table table-striped" id="tabla-avisos">
+  <thead>
+    <tr>
+      <th>Servicio</th><th>Registrados</th><th>Atendidos</th><th>Pendientes</th><th>% Cierre</th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+<canvas id="chart-avisos" height="100"></canvas>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'dashboard/js/vista5_avisos.js' %}"></script>
+{% endblock %}
+
