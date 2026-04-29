@@ -188,19 +188,18 @@
     }
 
     function periodoParams(url) {
-      const d = document.getElementById('fechaDesde')?.value?.trim();
-      const h = document.getElementById('fechaHasta')?.value?.trim();
-      if (d) url.searchParams.set('fecha_desde', d);
-      if (h) url.searchParams.set('fecha_hasta', h);
+      const year = document.getElementById('year')?.value?.trim();
+      const semana = document.getElementById('semanaIso')?.value?.trim();
+      if (semana) {
+        if (!year) throw new Error('Debe indicar el año junto con la semana ISO.');
+        url.searchParams.set('year', year);
+        url.searchParams.set('semana_iso', semana);
+      }
     }
-
-    const MSJ_RANGO_FECHAS_INVALIDO =
-      'Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».';
-
-    function validarRangoFechasUI() {
-      const d = document.getElementById('fechaDesde')?.value?.trim();
-      const h = document.getElementById('fechaHasta')?.value?.trim();
-      if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
+    function validarSemanaUI() {
+      const year = document.getElementById('year')?.value?.trim();
+      const semana = document.getElementById('semanaIso')?.value?.trim();
+      if (semana && !year) throw new Error('Debe indicar el año junto con la semana ISO.');
     }
 
     async function respuestaJsonOError(res, fallbackMsg) {
@@ -209,24 +208,18 @@
       try {
         const j = await res.json();
         if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
-        else if (j.fecha_hasta)
-          msg = Array.isArray(j.fecha_hasta) ? j.fecha_hasta.join(' ') : String(j.fecha_hasta);
       } catch (_) {}
       throw new Error(msg);
     }
 
     async function load() {
-      validarRangoFechasUI();
+      validarSemanaUI();
       const resumenUrl = new URL('/api/dashboard/resumen/', window.location.origin);
       periodoParams(resumenUrl);
       const resumenRes = await fetch(resumenUrl);
       const resumen = await respuestaJsonOError(resumenRes, 'No se pudo cargar resumen');
       const t = resumen.tiempo;
-      if (resumen.periodo?.semanas_incluidas > 1) {
-        scope.textContent = `${resumen.periodo.semanas_incluidas} semanas (${resumen.periodo.fecha_inicio_min} — ${resumen.periodo.fecha_fin_max})`;
-      } else if (t?.year && t?.semana_iso) {
-        scope.textContent = `Semana ISO ${t.semana_iso} / ${t.year}`;
-      }
+      if (t?.year && t?.semana_iso) scope.textContent = `Semana ISO ${t.semana_iso} / ${t.year}`;
 
       const items = [];
       let url = new URL('/api/ocupacion/', window.location.origin);
@@ -243,9 +236,7 @@
         if (items.length > 200000) break;
       }
       baseItems = items;
-      baseItemsServicios = (resumen.periodo?.semanas_incluidas > 1 && t?.fecha_inicio)
-        ? items.filter((it) => String(it.tiempo?.fecha_inicio || '') === String(t.fecha_inicio))
-        : items;
+      baseItemsServicios = items;
 
       // agregamos por semana (fecha_inicio) para prospección ejecutiva
       const byWeek = new Map();
@@ -280,7 +271,7 @@
       simulate();
     }
 
-    document.getElementById('applyFiltros').addEventListener('click', () => load().catch(err => alert(err.message)));
+    window.addEventListener('hb-periodo-changed', () => load().catch(err => alert(err.message)));
     btn.addEventListener('click', () => simulate());
     deltaO.addEventListener('input', () => { valO.textContent = deltaO.value; if (!persist.checked) simulate(); });
     deltaD.addEventListener('input', () => { valD.textContent = deltaD.value; if (!persist.checked) simulate(); });

@@ -1,19 +1,13 @@
 async function cargarVistaAvisos() {
-  const MSJ_RANGO_FECHAS_INVALIDO =
-    "Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».";
-
-  function validarRangoFechasUI() {
-    const d = document.getElementById("fechaDesde")?.value?.trim();
-    const h = document.getElementById("fechaHasta")?.value?.trim();
-    if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
-  }
-
   function periodoQueryString() {
     const p = new URLSearchParams();
-    const d = document.getElementById("fechaDesde")?.value?.trim();
-    const h = document.getElementById("fechaHasta")?.value?.trim();
-    if (d) p.set("fecha_desde", d);
-    if (h) p.set("fecha_hasta", h);
+    const year = document.getElementById("year")?.value?.trim();
+    const semana = document.getElementById("semanaIso")?.value?.trim();
+    if (semana) {
+      if (!year) throw new Error("Debe indicar el año junto con la semana ISO.");
+      p.set("year", year);
+      p.set("semana_iso", semana);
+    }
     const s = p.toString();
     return s ? `?${s}` : "";
   }
@@ -35,7 +29,6 @@ async function cargarVistaAvisos() {
 
   let data, resumen;
   try {
-    validarRangoFechasUI();
     const qs = periodoQueryString();
     data = await fetchJson(`/api/avisos/detallado/${qs}`);
     resumen = await fetchJson(`/api/avisos/detallado/resumen/${qs}`);
@@ -54,7 +47,29 @@ async function cargarVistaAvisos() {
     card.classList.add(colores[resumen.semaforo_pendientes]);
   }
 
-  const items = [...(data.items || [])].sort((a, b) => (b.pendientes || 0) - (a.pendientes || 0));
+  // En algunas cargas puede llegar más de una fila por servicio (mismo código).
+  // Consolidamos para evitar duplicados en tabla y gráfico.
+  const byCodigo = new Map();
+  for (const it of data.items || []) {
+    const codigo = String(it.codigo || it.nombre || "").trim();
+    if (!codigo) continue;
+    const acc = byCodigo.get(codigo) || {
+      codigo,
+      nombre: it.nombre,
+      registrados: 0,
+      atendidos: 0,
+      pendientes: 0,
+    };
+    acc.nombre = acc.nombre || it.nombre;
+    acc.registrados += Number(it.registrados || 0);
+    acc.atendidos += Number(it.atendidos || 0);
+    acc.pendientes += Number(it.pendientes || 0);
+    byCodigo.set(codigo, acc);
+  }
+  const items = [...byCodigo.values()].map((x) => ({
+    ...x,
+    pct_cierre: x.registrados > 0 ? x.atendidos / x.registrados : null,
+  })).sort((a, b) => (b.pendientes || 0) - (a.pendientes || 0));
   const tbody = document.querySelector("#tabla-avisos tbody");
   tbody.innerHTML = items
     .map(
@@ -102,6 +117,6 @@ async function cargarVistaAvisos() {
   });
 }
 
-document.getElementById("applyFiltros")?.addEventListener("click", () => cargarVistaAvisos());
+window.addEventListener("hb-periodo-changed", () => cargarVistaAvisos());
 cargarVistaAvisos();
 

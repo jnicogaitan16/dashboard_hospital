@@ -7,7 +7,7 @@
     <h1 class="h4 m-0">Detalle</h1>
   </div>
 
-  {% include "dashboard/includes/filtro_periodo.html" with show_busqueda=True show_export=True %}
+  {% include "dashboard/includes/filtro_periodo_rango.html" with show_busqueda=True show_export=True %}
 
   <div class="card shadow-sm">
     <div class="card-body">
@@ -43,7 +43,6 @@
     const PAGE_SIZE = 100;
     const els = {
       q: document.getElementById('q'),
-      apply: document.getElementById('applyFiltros'),
       exportCsv: document.getElementById('exportCsv'),
       prev: document.getElementById('prev'),
       next: document.getElementById('next'),
@@ -57,13 +56,16 @@
     function fmtInt(n) { return new Intl.NumberFormat('es-CO').format(n); }
     function fmtPct(n) { return `${Number(n).toFixed(1)}%`; }
 
-    const MSJ_RANGO_FECHAS_INVALIDO =
-      'Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».';
-
-    function validarRangoFechasUI() {
-      const d = document.getElementById('fechaDesde')?.value?.trim();
-      const h = document.getElementById('fechaHasta')?.value?.trim();
-      if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
+    function validarRangoSemanasUI() {
+      const yd = document.getElementById('desdeYear')?.value?.trim();
+      const wd = document.getElementById('desdeSemanaIso')?.value?.trim();
+      const yh = document.getElementById('hastaYear')?.value?.trim();
+      const wh = document.getElementById('hastaSemanaIso')?.value?.trim();
+      if (!yd || !wd || !yh || !wh) return;
+      // El include ya valida con índices; esta es una validación extra por si cambian las opciones.
+      const keyD = `${yd}-${String(wd).padStart(2, '0')}`;
+      const keyH = `${yh}-${String(wh).padStart(2, '0')}`;
+      if (keyH < keyD) throw new Error('La semana «Hasta» no puede ser menor que la semana «Desde».');
     }
 
     async function respuestaJsonOError(res, fallbackMsg) {
@@ -72,17 +74,21 @@
       try {
         const j = await res.json();
         if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
-        else if (j.fecha_hasta)
-          msg = Array.isArray(j.fecha_hasta) ? j.fecha_hasta.join(' ') : String(j.fecha_hasta);
       } catch (_) {}
       throw new Error(msg);
     }
 
     function appendPeriodoParams(url) {
-      const d = document.getElementById('fechaDesde')?.value?.trim();
-      const h = document.getElementById('fechaHasta')?.value?.trim();
-      if (d) url.searchParams.set('fecha_desde', d);
-      if (h) url.searchParams.set('fecha_hasta', h);
+      const yd = document.getElementById('desdeYear')?.value?.trim();
+      const wd = document.getElementById('desdeSemanaIso')?.value?.trim();
+      const yh = document.getElementById('hastaYear')?.value?.trim();
+      const wh = document.getElementById('hastaSemanaIso')?.value?.trim();
+      if (yd && wd && yh && wh) {
+        url.searchParams.set('desde_year', yd);
+        url.searchParams.set('desde_semana_iso', wd);
+        url.searchParams.set('hasta_year', yh);
+        url.searchParams.set('hasta_semana_iso', wh);
+      }
     }
 
     function buildUrl(page) {
@@ -113,7 +119,7 @@
     }
 
     async function load(page) {
-      validarRangoFechasUI();
+      validarRangoSemanasUI();
       const res = await fetch(buildUrl(page));
       const data = await respuestaJsonOError(res, 'No se pudo cargar ocupación');
       lastResponse = data;
@@ -153,7 +159,7 @@
     }
 
     async function exportAllCsv() {
-      validarRangoFechasUI();
+      validarRangoSemanasUI();
       const urlBase = new URL('/api/ocupacion/', window.location.origin);
       urlBase.searchParams.set('page_size', String(PAGE_SIZE));
       appendPeriodoParams(urlBase);
@@ -184,7 +190,7 @@
       a.remove();
     }
 
-    els.apply.addEventListener('click', () => load(1).catch(err => alert(err.message)));
+    window.addEventListener('hb-periodo-detalle-changed', () => load(1).catch(err => alert(err.message)));
     els.prev.addEventListener('click', () => load(Math.max(1, currentPage - 1)).catch(err => alert(err.message)));
     els.next.addEventListener('click', () => load(currentPage + 1).catch(err => alert(err.message)));
     els.exportCsv.addEventListener('click', () => exportAllCsv().catch(err => alert(err.message)));

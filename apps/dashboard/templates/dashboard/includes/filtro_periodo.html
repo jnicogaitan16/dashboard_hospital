@@ -2,13 +2,13 @@
 <div class="card shadow-sm mb-3">
   <div class="card-body py-3">
     <div class="row g-3 align-items-end">
-      <div class="col-12 col-md-3">
-        <label class="form-label mb-0" for="fechaDesde">Desde</label>
-        <input type="date" class="form-control" id="fechaDesde" value="2026-01-03" />
-      </div>
-      <div class="col-12 col-md-3">
-        <label class="form-label mb-0" for="fechaHasta">Hasta</label>
-        <input type="date" class="form-control" id="fechaHasta" value="2026-03-30" />
+      <div class="col-12 col-md-6">
+        <label class="form-label mb-0" for="periodoSelect">Semana</label>
+        <select class="form-select" id="periodoSelect">
+          <option value="">Última semana</option>
+        </select>
+        <input type="hidden" id="year" value="" />
+        <input type="hidden" id="semanaIso" value="" />
       </div>
       {% if show_busqueda %}
         <div class="col-12 col-md-3">
@@ -20,8 +20,105 @@
         {% if show_export %}
           <button id="exportCsv" class="btn btn-sm btn-outline-primary" type="button">Exportar CSV</button>
         {% endif %}
-        <button id="applyFiltros" class="btn btn-sm btn-primary" type="button">Aplicar</button>
       </div>
     </div>
   </div>
 </div>
+
+<script>
+  (function () {
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function fmtFechaShort(iso) {
+      // iso: 'YYYY-MM-DD' o Date parseable
+      const d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+      if (Number.isNaN(d.getTime())) return String(iso || '');
+      const yy = String(d.getFullYear()).slice(-2);
+      return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${yy}`;
+    }
+    function fmtRangoNatural(iniIso, finIso) {
+      const mi = [
+        'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+        'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+      ];
+      const ini = new Date(String(iniIso).slice(0, 10) + 'T00:00:00');
+      const fin = new Date(String(finIso).slice(0, 10) + 'T00:00:00');
+      if (Number.isNaN(ini.getTime()) || Number.isNaN(fin.getTime())) {
+        return `${fmtFechaShort(iniIso)}-${fmtFechaShort(finIso)}`;
+      }
+      const di = ini.getDate();
+      const df = fin.getDate();
+      const miIni = mi[ini.getMonth()] || '';
+      const miFin = mi[fin.getMonth()] || '';
+      return ini.getMonth() === fin.getMonth()
+        ? `${di} ${miIni} - ${df} ${miFin}`
+        : `${di} ${miIni} - ${df} ${miFin}`;
+    }
+    function key(year, semana) { return `${year}-W${pad2(semana)}`; }
+
+    const sel = document.getElementById('periodoSelect');
+    const elYear = document.getElementById('year');
+    const elSemana = document.getElementById('semanaIso');
+    if (!sel || !elYear || !elSemana) return;
+
+    function emitPeriodoChanged() {
+      window.dispatchEvent(new Event('hb-periodo-changed'));
+    }
+
+    function syncHiddenFromSelect() {
+      const opt = sel.selectedOptions && sel.selectedOptions[0];
+      const y = opt?.dataset?.year || '';
+      const w = opt?.dataset?.semanaIso || '';
+      elYear.value = y;
+      elSemana.value = w;
+    }
+
+    const urlParams = new URL(window.location.href).searchParams;
+    const qpYear = urlParams.get('year');
+    const qpSemana = urlParams.get('semana_iso');
+    const wantedKey = (qpYear && qpSemana) ? key(qpYear, qpSemana) : null;
+
+    fetch('/api/tiempos/?limit=12', { credentials: 'same-origin' })
+      .then((r) => r.ok ? r.json() : Promise.reject(new Error('No se pudo cargar semanas')))
+      .then((list) => {
+        if (!Array.isArray(list)) return;
+        for (const t of list) {
+          const y = t?.year;
+          const w = t?.semana_iso;
+          if (!y || !w) continue;
+          const txt = fmtRangoNatural(t.fecha_inicio, t.fecha_fin);
+          const opt = document.createElement('option');
+          opt.value = key(y, w);
+          opt.textContent = txt;
+          opt.dataset.year = String(y);
+          opt.dataset.semanaIso = String(w);
+          sel.appendChild(opt);
+        }
+
+        if (wantedKey) {
+          sel.value = wantedKey;
+          syncHiddenFromSelect();
+          emitPeriodoChanged();
+          return;
+        }
+
+        // Si no hay query params, seleccionamos la primera semana devuelta (la más reciente)
+        // y llenamos los hidden inputs; así el usuario no tiene que tipear nada.
+        if (sel.options.length > 1) {
+          sel.selectedIndex = 1;
+        }
+        syncHiddenFromSelect();
+        emitPeriodoChanged();
+      })
+      .catch((_e) => {
+        // Si falla, dejamos "Última semana disponible" (sin year/semana) y el backend resuelve.
+        sel.value = '';
+        syncHiddenFromSelect();
+        emitPeriodoChanged();
+      });
+
+    sel.addEventListener('change', () => {
+      syncHiddenFromSelect();
+      emitPeriodoChanged();
+    });
+  })();
+</script>

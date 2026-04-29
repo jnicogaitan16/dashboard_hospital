@@ -14,12 +14,6 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.api import serializers as sz
-from apps.api.tiempo_filtros import (
-    ids_tiempos_o_vacio,
-    mensaje_si_rango_fechas_invalido,
-    parse_fecha_param,
-    tiempos_en_rango,
-)
 from apps.core.models import (
     DimGrafico,
     DimHojaVersion,
@@ -31,6 +25,59 @@ from apps.core.models import (
 from apps.etl.extractors import ExtractorCalculoOcupacion, ExtractorGraficas
 from apps.etl.loaders import load_ficha_semanal
 from apps.etl.transformers import transform_graficas, transform_ocupacion
+
+
+FILTRO_RANGO_FECHAS_DEPRECADO_MSG = (
+    "El filtro por rango (fecha_desde/fecha_hasta) fue deshabilitado. "
+    "Use year y semana_iso para consultar una semana específica."
+)
+
+
+def _tiempo_ref_desde_semana_iso_params(query_params) -> DimTiempo | None:
+    """
+    Week-only: si vienen year+semana_iso, devuelve esa semana; si no vienen, última semana disponible.
+    Si viene solo uno de los dos, o se intenta usar fecha_desde/fecha_hasta, lanza ValueError.
+    """
+    # Rechazar explícitamente el filtro por rango de fechas para evitar ambigüedad.
+    if query_params.get("fecha_desde") is not None or query_params.get("fecha_hasta") is not None:
+        raise ValueError(FILTRO_RANGO_FECHAS_DEPRECADO_MSG)
+
+    year_raw = query_params.get("year")
+    semana_raw = query_params.get("semana_iso")
+
+    if year_raw is None and semana_raw is None:
+        return DimTiempo.objects.order_by("-fecha_inicio").first()
+
+    if year_raw is None or semana_raw is None:
+        raise ValueError("Debe indicar ambos parámetros: year y semana_iso.")
+
+    try:
+        year = int(str(year_raw))
+        semana_iso = int(str(semana_raw))
+    except ValueError:
+        raise ValueError("Parámetros inválidos: year y semana_iso deben ser enteros.")
+
+    if semana_iso < 1 or semana_iso > 53:
+        raise ValueError("Parámetro inválido: semana_iso debe estar entre 1 y 53.")
+
+    return DimTiempo.objects.filter(year=year, semana_iso=semana_iso).first()
+
+
+def _parse_week_pair(query_params, prefix: str) -> tuple[int, int] | None:
+    y_raw = query_params.get(f"{prefix}_year")
+    w_raw = query_params.get(f"{prefix}_semana_iso")
+    if y_raw is None and w_raw is None:
+        return None
+    if y_raw is None or w_raw is None:
+        raise ValueError(f"Debe indicar ambos parámetros: {prefix}_year y {prefix}_semana_iso.")
+    try:
+        y = int(str(y_raw))
+        w = int(str(w_raw))
+    except ValueError:
+        raise ValueError(f"Parámetros inválidos: {prefix}_year y {prefix}_semana_iso deben ser enteros.")
+    if w < 1 or w > 53:
+        raise ValueError(f"Parámetro inválido: {prefix}_semana_iso debe estar entre 1 y 53.")
+    return y, w
 
 
 def _cfg_grafico_para_tiempo(g: DimGrafico, tiempo_ref: DimTiempo | None) -> dict:
@@ -416,104 +463,48 @@ class DashboardViewSet(viewsets.ViewSet):
 
     @action(detail=False, methods=["get"], url_path="resumen")
     def resumen(self, request):
-        fd = parse_fecha_param(request.query_params.get("fecha_desde"))
-        fh = parse_fecha_param(request.query_params.get("fecha_hasta"))
         modo = (request.query_params.get("kpi") or "reps").strip().lower()
+        try:
+            tiempo_ref = _tiempo_ref_desde_semana_iso_params(request.query_params)
+        except ValueError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not tiempo_ref:
+            return Response(
+                {
+                    "tiempo": None,
+                    "periodo": None,
+                    "ocupacion": {
+                        "camas_disponibles": 0,
+                        "camas_ocupadas": 0,
+                        "ocupacion_pct": "0.000",
+                        "ocupacion_pct_excel_pma": None,
+                        "fuente": "sin_datos",
+                    },
+                    "avisos": {"total": 0},
+                },
+                status=status.HTTP_200_OK,
+            )
 
         periodo: dict | None = None
-        if fd is not None or fh is not None:
-            err = mensaje_si_rango_fechas_invalido(fd, fh)
-            if err:
-                return Response({"detail": err}, status=status.HTTP_400_BAD_REQUEST)
-            tiempos_list = list(tiempos_en_rango(fd, fh).order_by("fecha_inicio"))
-            if not tiempos_list:
-                return Response(
-                    {
-                        "tiempo": None,
-                        "periodo": {
-                            "fecha_desde": fd.isoformat() if fd else None,
-                            "fecha_hasta": fh.isoformat() if fh else None,
-                            "semanas_incluidas": 0,
-                        },
-                        "ocupacion": {
-                            "camas_disponibles": 0,
-                            "camas_ocupadas": 0,
-                            "ocupacion_pct": "0.000",
-                            "ocupacion_pct_excel_pma": None,
-                            "fuente": "sin_datos_en_periodo",
-                        },
-                        "avisos": {"total": 0},
-                    },
-                    status=status.HTTP_200_OK,
-                )
-            tiempo_ids = [t.pk for t in tiempos_list]
-            tiempo_ref = tiempos_list[-1]
-            periodo = {
-                "fecha_desde": fd.isoformat() if fd else None,
-                "fecha_hasta": fh.isoformat() if fh else None,
-                "semanas_incluidas": len(tiempos_list),
-                "fecha_inicio_min": tiempos_list[0].fecha_inicio.isoformat(),
-                "fecha_fin_max": tiempos_list[-1].fecha_fin.isoformat(),
-                "criterio_kpi_camas": (
-                    "ultima_semana_del_rango"
-                    if len(tiempos_list) > 1
-                    else "semana_del_filtro"
-                ),
-            }
-            multi = len(tiempo_ids) > 1
-        else:
-            tiempo_ref = DimTiempo.objects.order_by("-fecha_inicio").first()
-            if not tiempo_ref:
-                return Response(
-                    {
-                        "tiempo": None,
-                        "periodo": None,
-                        "ocupacion": {
-                            "camas_disponibles": 0,
-                            "camas_ocupadas": 0,
-                            "ocupacion_pct": "0.000",
-                            "ocupacion_pct_excel_pma": None,
-                            "fuente": "sin_datos",
-                        },
-                        "avisos": {"total": 0},
-                    },
-                    status=status.HTTP_200_OK,
-                )
-            tiempo_ids = [tiempo_ref.pk]
-            multi = False
+        tiempo_ids = [tiempo_ref.pk]
+        multi = False
 
         meta: dict | None = None
 
-        # KPI de camas: siempre la última semana del rango (tiempo_ref). Sumar semanas duplicaría la misma capacidad física.
+        # Week-only: KPI alineado estrictamente a la semana seleccionada.
         if modo in {"reps", "reps_hospitalizacion"}:
             disp, ocup, pct, meta = _kpi_ocupacion_reps(tiempo_ref)
             fuente = "reps_mixto_fact_dim_grafico"
-            if multi and isinstance(meta, dict):
-                meta = {
-                    **meta,
-                    "alcance_temporal": "Totales de camas y %: última semana del rango (evita contar varias veces las mismas camas).",
-                }
         elif modo in {"graficos", "dim_grafico"}:
             kpi = _kpi_ocupacion_desde_dim_graficos(tiempo_ref)
             if kpi is None:
                 disp, ocup, pct, meta = _kpi_ocupacion_reps(tiempo_ref)
                 fuente = "reps_mixto_fact_dim_grafico_fallback"
-                if multi and isinstance(meta, dict):
-                    meta = {
-                        **meta,
-                        "alcance_temporal": "Totales de camas y %: última semana del rango (evita contar varias veces las mismas camas).",
-                    }
             else:
                 disp, ocup, pct = kpi
                 fuente = "dim_grafico"
                 meta = None
-                if multi:
-                    meta = {
-                        "nota": (
-                            "Varias semanas en el filtro: los totales de camas y % usan la última semana del rango "
-                            "(``FactGraficoSemanal`` / gráficos Excel por semana)."
-                        ),
-                    }
         else:
             qs_ocu = FactOcupacionSemanal.objects.filter(tiempo=tiempo_ref)
             grouped = qs_ocu.values("servicio_id", "subservicio_id").annotate(
@@ -571,8 +562,7 @@ class OcupacionViewSet(viewsets.ReadOnlyModelViewSet):
     GET /api/ocupacion/
     GET /api/ocupacion/{id}/
 
-    Filtro por rango: ``fecha_desde`` y ``fecha_hasta`` (YYYY-MM-DD) incluyen toda semana
-    cuyo [fecha_inicio, fecha_fin] intersecta el rango.
+    Week-only: filtro por ``year`` + ``semana_iso`` para una semana específica.
     Sin parámetros: solo la última semana cargada.
     """
 
@@ -580,11 +570,29 @@ class OcupacionViewSet(viewsets.ReadOnlyModelViewSet):
     pagination_class = OcupacionPagination
 
     def list(self, request, *args, **kwargs):
-        fd = parse_fecha_param(request.query_params.get("fecha_desde"))
-        fh = parse_fecha_param(request.query_params.get("fecha_hasta"))
-        err = mensaje_si_rango_fechas_invalido(fd, fh)
-        if err:
-            return Response({"detail": err}, status=status.HTTP_400_BAD_REQUEST)
+        # Validación explícita para rangos (solo Detalle).
+        try:
+            desde = _parse_week_pair(request.query_params, "desde")
+            hasta = _parse_week_pair(request.query_params, "hasta")
+        except ValueError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if (desde is None) ^ (hasta is None):
+            return Response(
+                {"detail": "Para usar rango debe indicar desde_year/desde_semana_iso y hasta_year/hasta_semana_iso."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if desde is not None and hasta is not None:
+            t_desde = DimTiempo.objects.filter(year=desde[0], semana_iso=desde[1]).first()
+            t_hasta = DimTiempo.objects.filter(year=hasta[0], semana_iso=hasta[1]).first()
+            if not t_desde or not t_hasta:
+                return Response({"detail": "Semana no encontrada para el rango indicado."}, status=status.HTTP_400_BAD_REQUEST)
+            if t_hasta.fecha_inicio < t_desde.fecha_inicio:
+                return Response(
+                    {"detail": "La semana «Hasta» no puede ser menor que la semana «Desde»."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
@@ -593,29 +601,43 @@ class OcupacionViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("-tiempo__fecha_inicio", "servicio__nombre")
         )
 
-        fd = parse_fecha_param(self.request.query_params.get("fecha_desde"))
-        fh = parse_fecha_param(self.request.query_params.get("fecha_hasta"))
-        year = self.request.query_params.get("year")
-        semana_iso = self.request.query_params.get("semana_iso")
+        # Excepción: para la vista Detalle permitimos rango por semanas (desde/hasta) explícitas.
+        try:
+            desde = _parse_week_pair(self.request.query_params, "desde")
+            hasta = _parse_week_pair(self.request.query_params, "hasta")
+        except ValueError:
+            return qs.none()
+
+        if desde is not None or hasta is not None:
+            if desde is None or hasta is None:
+                return qs.none()
+            t_desde = DimTiempo.objects.filter(year=desde[0], semana_iso=desde[1]).first()
+            t_hasta = DimTiempo.objects.filter(year=hasta[0], semana_iso=hasta[1]).first()
+            if not t_desde or not t_hasta:
+                return qs.none()
+            if t_hasta.fecha_inicio < t_desde.fecha_inicio:
+                return qs.none()
+            tiempos_ids = list(
+                DimTiempo.objects.filter(
+                    fecha_inicio__gte=t_desde.fecha_inicio, fecha_inicio__lte=t_hasta.fecha_inicio
+                ).values_list("pk", flat=True)
+            )
+            if tiempos_ids:
+                qs = qs.filter(tiempo_id__in=tiempos_ids)
+            else:
+                qs = qs.none()
+        else:
+            try:
+                tiempo_ref = _tiempo_ref_desde_semana_iso_params(self.request.query_params)
+            except ValueError:
+                return qs.none()
+            if tiempo_ref:
+                qs = qs.filter(tiempo=tiempo_ref)
+            else:
+                qs = qs.none()
         servicio_id = self.request.query_params.get("servicio_id")
         subservicio_id = self.request.query_params.get("subservicio_id")
         q = (self.request.query_params.get("q") or "").strip()
-
-        if fd is not None or fh is not None:
-            ids = ids_tiempos_o_vacio(fd, fh)
-            if ids:
-                qs = qs.filter(tiempo_id__in=ids)
-            else:
-                qs = qs.none()
-        elif year or semana_iso:
-            if year:
-                qs = qs.filter(tiempo__year=year)
-            if semana_iso:
-                qs = qs.filter(tiempo__semana_iso=semana_iso)
-        else:
-            latest = DimTiempo.objects.order_by("-fecha_inicio").values_list("pk", flat=True).first()
-            if latest:
-                qs = qs.filter(tiempo_id=latest)
 
         if servicio_id:
             qs = qs.filter(servicio_id=servicio_id)
@@ -640,30 +662,14 @@ class AvisosViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["get"], url_path="por-origen")
     def por_origen(self, request):
         qs = FactAvisosSemanal.objects.select_related("origen_aviso")
-
-        fd = parse_fecha_param(request.query_params.get("fecha_desde"))
-        fh = parse_fecha_param(request.query_params.get("fecha_hasta"))
-        err = mensaje_si_rango_fechas_invalido(fd, fh)
-        if err:
-            return Response({"detail": err}, status=status.HTTP_400_BAD_REQUEST)
-        year = request.query_params.get("year")
-        semana_iso = request.query_params.get("semana_iso")
-
-        if fd is not None or fh is not None:
-            ids = ids_tiempos_o_vacio(fd, fh)
-            if ids:
-                qs = qs.filter(tiempo_id__in=ids)
-            else:
-                qs = qs.none()
-        elif year or semana_iso:
-            if year:
-                qs = qs.filter(tiempo__year=year)
-            if semana_iso:
-                qs = qs.filter(tiempo__semana_iso=semana_iso)
+        try:
+            tiempo_ref = _tiempo_ref_desde_semana_iso_params(request.query_params)
+        except ValueError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        if tiempo_ref:
+            qs = qs.filter(tiempo=tiempo_ref)
         else:
-            latest = DimTiempo.objects.order_by("-fecha_inicio").values_list("pk", flat=True).first()
-            if latest:
-                qs = qs.filter(tiempo_id=latest)
+            qs = qs.none()
 
         rows = (
             qs.values(
@@ -691,11 +697,10 @@ class GraficosViewSet(viewsets.ViewSet):
         return Response(sz.DimGraficoSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def datos(self, request, codigo: str):
-        fd = parse_fecha_param(request.query_params.get("fecha_desde"))
-        fh = parse_fecha_param(request.query_params.get("fecha_hasta"))
-        err = mensaje_si_rango_fechas_invalido(fd, fh)
-        if err:
-            return Response({"detail": err}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            tiempo_ref = _tiempo_ref_desde_semana_iso_params(request.query_params)
+        except ValueError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         grafico = DimGrafico.objects.filter(codigo=codigo).first()
         if not grafico:
@@ -703,23 +708,15 @@ class GraficosViewSet(viewsets.ViewSet):
 
         tiempo_sel: DimTiempo | None = None
         fact: FactGraficoSemanal | None = None
-
-        if fd is not None or fh is not None:
-            ids = ids_tiempos_o_vacio(fd, fh)
-            if not ids:
-                return Response(
-                    {"detail": "No hay semanas ISO que intersecten el rango de fechas indicado."},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
+        if tiempo_ref is not None:
             fact = (
-                FactGraficoSemanal.objects.filter(grafico=grafico, tiempo_id__in=ids)
+                FactGraficoSemanal.objects.filter(grafico=grafico, tiempo=tiempo_ref)
                 .select_related("tiempo")
-                .order_by("-tiempo__fecha_inicio")
                 .first()
             )
             if not fact:
                 return Response(
-                    {"detail": "No hay datos de gráficos guardados para el período seleccionado."},
+                    {"detail": "No hay datos de gráficos guardados para la semana seleccionada."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
             tiempo_sel = fact.tiempo
@@ -746,12 +743,8 @@ class GraficosViewSet(viewsets.ViewSet):
 
         # Fallback: dataset genérico basado en ocupación semanal agregada.
         qs = FactOcupacionSemanal.objects.all()
-        if fd is not None or fh is not None:
-            ids = ids_tiempos_o_vacio(fd, fh)
-            if ids:
-                qs = qs.filter(tiempo_id__in=ids)
-            else:
-                qs = qs.none()
+        if tiempo_ref is not None:
+            qs = qs.filter(tiempo=tiempo_ref)
         else:
             latest = DimTiempo.objects.order_by("-fecha_inicio").values_list("pk", flat=True).first()
             if latest:
@@ -811,19 +804,13 @@ class SimulacionViewSet(viewsets.ViewSet):
         data = req.validated_data
 
         qs = FactOcupacionSemanal.objects.all()
-        fd = data.get("fecha_desde")
-        fh = data.get("fecha_hasta")
-        if fd is not None or fh is not None:
-            ids = ids_tiempos_o_vacio(fd, fh)
-            if ids:
-                qs = qs.filter(tiempo_id__in=ids)
-            else:
-                qs = qs.none()
-        elif "year" in data or "semana_iso" in data:
-            if "year" in data:
-                qs = qs.filter(tiempo__year=data["year"])
-            if "semana_iso" in data:
-                qs = qs.filter(tiempo__semana_iso=data["semana_iso"])
+        if "year" in data or "semana_iso" in data:
+            if "year" not in data or "semana_iso" not in data:
+                return Response(
+                    {"detail": "Debe indicar ambos parámetros: year y semana_iso."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            qs = qs.filter(tiempo__year=data["year"], tiempo__semana_iso=data["semana_iso"])
         else:
             latest = DimTiempo.objects.order_by("-fecha_inicio").values_list("pk", flat=True).first()
             if latest:
@@ -857,6 +844,25 @@ class SimulacionViewSet(viewsets.ViewSet):
             )
 
         return Response(sz.SimulacionCalcularResponseRowSerializer(out, many=True).data, status=status.HTTP_200_OK)
+
+
+class TiemposViewSet(viewsets.ViewSet):
+    """
+    GET /api/tiempos/
+
+    Devuelve las últimas semanas cargadas (DimTiempo) para poblar selects en UI.
+    """
+
+    def list(self, request):
+        limit_raw = (request.query_params.get("limit") or "").strip()
+        limit = 12
+        if limit_raw:
+            try:
+                limit = max(1, min(53, int(limit_raw)))
+            except ValueError:
+                limit = 12
+        qs = DimTiempo.objects.order_by("-fecha_inicio")[:limit]
+        return Response(sz.DimTiempoSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
 
 class CargarFichaViewSet(viewsets.ViewSet):

@@ -1,0 +1,144 @@
+{# Requiere: show_busqueda, show_export (booleanos Django) #}
+<div class="card shadow-sm mb-3">
+  <div class="card-body py-3">
+    <div class="row g-3 align-items-end">
+      <div class="col-12 col-lg-6">
+        <label class="form-label mb-0" for="periodoDesdeSelect">Desde</label>
+        <select class="form-select" id="periodoDesdeSelect"></select>
+        <input type="hidden" id="desdeYear" value="" />
+        <input type="hidden" id="desdeSemanaIso" value="" />
+      </div>
+      <div class="col-12 col-lg-6">
+        <label class="form-label mb-0" for="periodoHastaSelect">Hasta</label>
+        <select class="form-select" id="periodoHastaSelect"></select>
+        <input type="hidden" id="hastaYear" value="" />
+        <input type="hidden" id="hastaSemanaIso" value="" />
+      </div>
+
+      {% if show_busqueda %}
+        <div class="col-12 col-md-6 col-lg-6">
+          <label class="form-label mb-0" for="q">Búsqueda</label>
+          <input class="form-control" id="q" placeholder="Servicio / Subservicio" />
+        </div>
+      {% endif %}
+
+      <div class="col-12 {% if show_busqueda %}col-md-6 col-lg-6{% else %}col-lg-12{% endif %} d-flex gap-2 justify-content-lg-end flex-wrap align-items-end">
+        {% if show_export %}
+          <button id="exportCsv" class="btn btn-sm btn-outline-primary" type="button">Exportar CSV</button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const mi = [
+      'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+      'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+    ];
+    function parseIso(iso) {
+      const d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    function fmtRangoNatural(iniIso, finIso) {
+      const ini = parseIso(iniIso);
+      const fin = parseIso(finIso);
+      if (!ini || !fin) return `${iniIso || ''}-${finIso || ''}`;
+      const di = ini.getDate();
+      const df = fin.getDate();
+      const miIni = mi[ini.getMonth()] || '';
+      const miFin = mi[fin.getMonth()] || '';
+      return ini.getMonth() === fin.getMonth()
+        ? `${di} ${miIni} - ${df} ${miFin}`
+        : `${di} ${miIni} - ${df} ${miFin}`;
+    }
+
+    function emitChanged() {
+      window.dispatchEvent(new Event('hb-periodo-detalle-changed'));
+    }
+
+    const selD = document.getElementById('periodoDesdeSelect');
+    const selH = document.getElementById('periodoHastaSelect');
+    const yd = document.getElementById('desdeYear');
+    const wd = document.getElementById('desdeSemanaIso');
+    const yh = document.getElementById('hastaYear');
+    const wh = document.getElementById('hastaSemanaIso');
+    if (!selD || !selH || !yd || !wd || !yh || !wh) return;
+
+    function syncHidden(sel, yEl, wEl) {
+      const opt = sel.selectedOptions && sel.selectedOptions[0];
+      yEl.value = opt?.dataset?.year || '';
+      wEl.value = opt?.dataset?.semanaIso || '';
+    }
+
+    function validateRange() {
+      const idD = selD.value;
+      const idH = selH.value;
+      if (!idD || !idH) return;
+      // Como las opciones están ordenadas por fecha_inicio desc, comparamos índices.
+      // Si "Hasta" está por encima de "Desde", es una semana más reciente => OK.
+      // Si "Hasta" queda por debajo de "Desde", significa que es más antigua => inválido.
+      const idxD = selD.selectedIndex;
+      const idxH = selH.selectedIndex;
+      if (idxH > idxD) throw new Error('La semana «Hasta» no puede ser menor que la semana «Desde».');
+    }
+
+    fetch('/api/tiempos/?limit=12', { credentials: 'same-origin' })
+      .then((r) => r.ok ? r.json() : Promise.reject(new Error('No se pudo cargar semanas')))
+      .then((list) => {
+        if (!Array.isArray(list) || list.length === 0) return;
+        selD.innerHTML = '';
+        selH.innerHTML = '';
+
+        for (const t of list) {
+          const y = t?.year;
+          const w = t?.semana_iso;
+          if (!y || !w) continue;
+          const optD = document.createElement('option');
+          const optH = document.createElement('option');
+          const label = fmtRangoNatural(t.fecha_inicio, t.fecha_fin);
+          optD.value = `${y}-W${String(w).padStart(2,'0')}`;
+          optH.value = `${y}-W${String(w).padStart(2,'0')}`;
+          optD.textContent = label;
+          optH.textContent = label;
+          optD.dataset.year = String(y);
+          optH.dataset.year = String(y);
+          optD.dataset.semanaIso = String(w);
+          optH.dataset.semanaIso = String(w);
+          selD.appendChild(optD);
+          selH.appendChild(optH);
+        }
+
+        // Default: última semana (más reciente) en ambos
+        selD.selectedIndex = 0;
+        selH.selectedIndex = 0;
+        syncHidden(selD, yd, wd);
+        syncHidden(selH, yh, wh);
+        emitChanged();
+      })
+      .catch((_e) => {
+        // Sin semanas: dejamos selects vacíos.
+      });
+
+    selD.addEventListener('change', () => {
+      try {
+        syncHidden(selD, yd, wd);
+        validateRange();
+        emitChanged();
+      } catch (e) {
+        alert(e?.message || 'Rango inválido');
+      }
+    });
+    selH.addEventListener('change', () => {
+      try {
+        syncHidden(selH, yh, wh);
+        validateRange();
+        emitChanged();
+      } catch (e) {
+        alert(e?.message || 'Rango inválido');
+      }
+    });
+  })();
+</script>
+

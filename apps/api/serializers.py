@@ -4,7 +4,6 @@ from datetime import date
 
 from rest_framework import serializers
 
-from apps.api.tiempo_filtros import mensaje_si_rango_fechas_invalido
 from apps.core.models import (
     DimArchivo,
     DimGrafico,
@@ -110,8 +109,6 @@ class DashboardResumenSerializer(serializers.Serializer):
 class SimulacionCalcularRequestSerializer(serializers.Serializer):
     year = serializers.IntegerField(min_value=1900, max_value=2100, required=False)
     semana_iso = serializers.IntegerField(min_value=1, max_value=53, required=False)
-    fecha_desde = serializers.DateField(required=False)
-    fecha_hasta = serializers.DateField(required=False)
     servicio_id = serializers.UUIDField(required=False)
     subservicio_id = serializers.UUIDField(required=False)
 
@@ -119,9 +116,10 @@ class SimulacionCalcularRequestSerializer(serializers.Serializer):
     delta_camas_ocupadas = serializers.IntegerField(required=False, default=0)
 
     def validate(self, attrs: dict) -> dict:
-        msg = mensaje_si_rango_fechas_invalido(attrs.get("fecha_desde"), attrs.get("fecha_hasta"))
-        if msg:
-            raise serializers.ValidationError({"fecha_hasta": msg})
+        year = attrs.get("year")
+        semana = attrs.get("semana_iso")
+        if (year is None) ^ (semana is None):
+            raise serializers.ValidationError({"semana_iso": "Debe indicar ambos parámetros: year y semana_iso."})
         return attrs
 
 

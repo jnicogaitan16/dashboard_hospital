@@ -9,6 +9,7 @@ avisos_por_origen = viewsets.AvisosViewSet.as_view({"get": "por_origen"})
 graficos_list = viewsets.GraficosViewSet.as_view({"get": "list"})
 graficos_datos = viewsets.GraficosViewSet.as_view({"get": "datos"})
 versiones_list = viewsets.VersionesViewSet.as_view({"get": "list"})
+tiempos_list = viewsets.TiemposViewSet.as_view({"get": "list"})
 simulacion_calcular = viewsets.SimulacionViewSet.as_view({"post": "calcular"})
 cargar_ficha = viewsets.CargarFichaViewSet.as_view({"post": "create"})
 
@@ -20,6 +21,7 @@ urlpatterns = [
     path("graficos/", graficos_list),
     path("graficos/<str:codigo>/datos/", graficos_datos),
     path("versiones/", versiones_list),
+    path("tiempos/", tiempos_list),
     path("simulacion/calcular/", simulacion_calcular),
     path("cargar-ficha/", cargar_ficha),
 ]

@@ -6,7 +6,6 @@ from django.db.models import Sum
 from rest_framework import status, viewsets
 from rest_framework.response import Response
 
-from apps.api.tiempo_filtros import mensaje_si_rango_fechas_invalido, tiempos_en_rango
 from apps.core import models as core
 from apps.core.models_adenda import Empresa, FactAreaServicioSemanal, FactAvisosDetalladoSemanal, FactPersonalSemanal, ServicioAviso
 
@@ -18,15 +17,33 @@ def _pct_cierre(num_atendidos: int, num_registrados: int) -> float | None:
 
 
 def _tiempo_ref_desde_queryparams(request) -> core.DimTiempo | None:
-    fd = request.query_params.get("fecha_desde")
-    fh = request.query_params.get("fecha_hasta")
-    msg = mensaje_si_rango_fechas_invalido(fd, fh)
-    if msg:
-        raise ValueError(msg)
-    tiempos = tiempos_en_rango(fd, fh)
-    if tiempos.exists():
-        return tiempos.order_by("fecha_inicio").last()
-    return core.DimTiempo.objects.order_by("-fecha_inicio").first()
+    if request.query_params.get("fecha_desde") is not None or request.query_params.get("fecha_hasta") is not None:
+        raise ValueError(
+            "El filtro por rango (fecha_desde/fecha_hasta) fue deshabilitado. Use year y semana_iso para consultar una semana específica."
+        )
+
+    year_raw = request.query_params.get("year")
+    semana_raw = request.query_params.get("semana_iso")
+
+    if year_raw is None and semana_raw is None:
+        return core.DimTiempo.objects.order_by("-fecha_inicio").first()
+
+    if year_raw is None or semana_raw is None:
+        raise ValueError("Debe indicar ambos parámetros: year y semana_iso.")
+
+    try:
+        year = int(str(year_raw))
+        semana_iso = int(str(semana_raw))
+    except ValueError:
+        raise ValueError("Parámetros inválidos: year y semana_iso deben ser enteros.")
+
+    if semana_iso < 1 or semana_iso > 53:
+        raise ValueError("Parámetro inválido: semana_iso debe estar entre 1 y 53.")
+
+    tiempo = core.DimTiempo.objects.filter(year=year, semana_iso=semana_iso).first()
+    if tiempo is None:
+        raise ValueError("Semana no encontrada para los parámetros indicados.")
+    return tiempo
 
 
 class AvisosDetalladoViewSet(viewsets.ViewSet):

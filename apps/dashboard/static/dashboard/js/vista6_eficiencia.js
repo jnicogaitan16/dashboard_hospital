@@ -4,21 +4,15 @@ function setText(id, value) {
 }
 
 async function cargarVistaEficiencia() {
-  const MSJ_RANGO_FECHAS_INVALIDO =
-    "Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».";
-
-  function validarRangoFechasUI() {
-    const d = document.getElementById("fechaDesde")?.value?.trim();
-    const h = document.getElementById("fechaHasta")?.value?.trim();
-    if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
-  }
-
   function periodoQueryString() {
     const p = new URLSearchParams();
-    const d = document.getElementById("fechaDesde")?.value?.trim();
-    const h = document.getElementById("fechaHasta")?.value?.trim();
-    if (d) p.set("fecha_desde", d);
-    if (h) p.set("fecha_hasta", h);
+    const year = document.getElementById("year")?.value?.trim();
+    const semana = document.getElementById("semanaIso")?.value?.trim();
+    if (semana) {
+      if (!year) throw new Error("Debe indicar el año junto con la semana ISO.");
+      p.set("year", year);
+      p.set("semana_iso", semana);
+    }
     const s = p.toString();
     return s ? `?${s}` : "";
   }
@@ -40,7 +34,6 @@ async function cargarVistaEficiencia() {
 
   let personal, eficiencia;
   try {
-    validarRangoFechasUI();
     const qs = periodoQueryString();
     [personal, eficiencia] = await Promise.all([fetchJson(`/api/personal/por-empresa/${qs}`), fetchJson(`/api/eficiencia/${qs}`)]);
   } catch (e) {
@@ -80,6 +73,6 @@ async function cargarVistaEficiencia() {
     .join("");
 }
 
-document.getElementById("applyFiltros")?.addEventListener("click", () => cargarVistaEficiencia());
+window.addEventListener("hb-periodo-changed", () => cargarVistaEficiencia());
 cargarVistaEficiencia();
 

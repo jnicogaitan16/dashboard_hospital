@@ -18,25 +18,23 @@
   <script>
     const grid = document.getElementById('grid');
     const warning = document.getElementById('warning');
-    const btn = document.getElementById('applyFiltros');
 
     function periodoQueryString() {
       const p = new URLSearchParams();
-      const d = document.getElementById('fechaDesde')?.value?.trim();
-      const h = document.getElementById('fechaHasta')?.value?.trim();
-      if (d) p.set('fecha_desde', d);
-      if (h) p.set('fecha_hasta', h);
+      const year = document.getElementById('year')?.value?.trim();
+      const semana = document.getElementById('semanaIso')?.value?.trim();
+      if (semana) {
+        if (!year) throw new Error('Debe indicar el año junto con la semana ISO.');
+        p.set('year', year);
+        p.set('semana_iso', semana);
+      }
       const s = p.toString();
       return s ? `?${s}` : '';
     }
-
-    const MSJ_RANGO_FECHAS_INVALIDO =
-      'Rango de fechas no válido: la fecha «Hasta» debe ser igual o posterior a «Desde».';
-
-    function validarRangoFechasUI() {
-      const d = document.getElementById('fechaDesde')?.value?.trim();
-      const h = document.getElementById('fechaHasta')?.value?.trim();
-      if (d && h && d > h) throw new Error(MSJ_RANGO_FECHAS_INVALIDO);
+    function validarSemanaUI() {
+      const year = document.getElementById('year')?.value?.trim();
+      const semana = document.getElementById('semanaIso')?.value?.trim();
+      if (semana && !year) throw new Error('Debe indicar el año junto con la semana ISO.');
     }
 
     async function respuestaJsonOError(res, fallbackMsg) {
@@ -110,7 +108,7 @@
     }
 
     async function loadGraficos() {
-      validarRangoFechasUI();
+      validarSemanaUI();
       const res = await fetch('/api/graficos/');
       const list = await respuestaJsonOError(res, 'No se pudo cargar dim_grafico');
 
@@ -326,7 +324,7 @@
       charts.set(codigo, ch);
     }
 
-    btn.addEventListener('click', () => loadGraficos().catch(err => alert(err.message)));
+    window.addEventListener('hb-periodo-changed', () => loadGraficos().catch(err => alert(err.message)));
     loadGraficos().catch(err => alert(err.message));
   </script>
 {% endblock %}
