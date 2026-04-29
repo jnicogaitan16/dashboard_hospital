@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Iterable, Sequence
@@ -275,6 +277,7 @@ class GraficoSerieRow:
 
 def _norm_cat_chart(s: str) -> str:
     s = _cell_str(s).lower()
+    s = unicodedata.normalize("NFC", s)
     s = " ".join(s.split())
     return s
 
@@ -384,6 +387,45 @@ def _servicio_urgencias_tabla_map(ws: Any) -> dict[str, tuple[float | None, floa
     return out if out else None
 
 
+def _rank_candidato_disp_ocup_fila(
+    t: tuple[float | None, float | None, int, int],
+) -> tuple[int | float, ...]:
+    """
+    Desempata varias celdas con la misma etiqueta (p. ej. duplicado gráfico vs tabla).
+
+    Prioridad: ocup < disponible (ocupación parcial) sobre ocup == disponible
+    (suele ser el error del chart duplicando la columna infraestructura). A igual
+    criterio, gana la fila más baja en la hoja (la tabla real suele estar debajo).
+    """
+    d, o, r, _c = t
+    rr = int(r)
+    if d is None and o is None:
+        return (99, rr)
+    if d is None or (isinstance(d, (int, float)) and float(d) <= 0):
+        return (98, rr)
+    if o is None:
+        return (2, -rr, 0.0)
+    fd, fo = float(d), float(o)
+    if fo < fd - 1e-9:
+        # Entre filas con la misma etiqueta y ocupación parcial, prioriza la más baja
+        # en la hoja; a igual fila, menor |disp - ocup| (más “ajustado” al cupo).
+        return (0, -rr, abs(fd - fo))
+    if abs(fo - fd) <= 1e-9:
+        return (1, -rr)
+    if fo > fd + 1e-9:
+        return (50, rr, fo - fd)
+    return (99, rr)
+
+
+def _mejor_par_disp_ocup(
+    candidatos: list[tuple[float | None, float | None, int, int]],
+) -> tuple[float | None, float | None]:
+    if not candidatos:
+        return None, None
+    best = min(candidatos, key=_rank_candidato_disp_ocup_fila)
+    return best[0], best[1]
+
+
 def _servicio_urgencias_tabla_por_coincidencia_etiquetas(
     ws: Any,
     categorias_grafico: Sequence[str],
@@ -395,6 +437,10 @@ def _servicio_urgencias_tabla_por_coincidencia_etiquetas(
 
     Evita depender únicamente de la fila de encabezados: en libros grandes la
     primera tabla que coincide por columnas puede no ser Servicio Urgencias.
+
+    Si la misma etiqueta aparece más de una vez (p. ej. rango del gráfico duplicado
+    con ocupación = disponible), se elige la fila coherente con ocupación parcial
+    cuando exista.
     """
     wanted_full = {_norm_cat_chart(_cell_str(x)) for x in categorias_grafico if _cell_str(x)}
     if not wanted_full:
@@ -403,7 +449,7 @@ def _servicio_urgencias_tabla_por_coincidencia_etiquetas(
     max_r = min(int(getattr(ws, "max_row", None) or 280), 320)
     max_c_scan = max(104, min(int(getattr(ws, "max_column", None) or 40) + 40, 120))
 
-    out: dict[str, tuple[float | None, float | None]] = {}
+    cands: dict[str, list[tuple[float | None, float | None, int, int]]] = defaultdict(list)
 
     for r in range(1, max_r + 1):
         for c in range(1, max_c_scan - 2):
@@ -412,14 +458,19 @@ def _servicio_urgencias_tabla_por_coincidencia_etiquetas(
             if len(v) < 3:
                 continue
             vn = _norm_cat_chart(v)
-            if vn not in wanted_full or vn in out:
+            if vn not in wanted_full:
                 continue
 
             d = _as_number(ws.cell(row=r, column=c + 1).value)
             oc = _as_number(ws.cell(row=r, column=c + 2).value)
             if d is None and oc is None:
                 continue
-            out[vn] = (d, oc)
+            cands[vn].append((d, oc, r, c))
+
+    out: dict[str, tuple[float | None, float | None]] = {}
+    for vn, lst in cands.items():
+        d, o = _mejor_par_disp_ocup(lst)
+        out[vn] = (d, o)
 
     return out
 

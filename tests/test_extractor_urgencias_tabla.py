@@ -7,6 +7,7 @@ from apps.etl.extractors import (
     GraficoSerieRow,
     _grafico_rows_override_desde_tabla_urgencias,
     _servicio_urgencias_tabla_map,
+    _servicio_urgencias_tabla_por_coincidencia_etiquetas,
     _servicio_urgencias_tabla_resolver,
 )
 
@@ -67,6 +68,23 @@ def test_servicio_urgencias_tabla_map_basico():
     assert m is not None
     assert m["consultorio de valoración adultos"] == (4.0, 2.0)
     assert m["triage adultos"] == (3.0, 3.0)
+
+
+def test_coincidencia_etiqueta_ambigua_prefiere_fila_con_ocupacion_parcial():
+    """Dos celdas con la misma descripción: (4,4) erróneo arriba vs (4,1) tabla real abajo."""
+    wb = Workbook()
+    ws = wb.active
+
+    ws.cell(row=3, column=5, value="Consultorio de valoración adultos")
+    ws.cell(row=3, column=6, value=4)
+    ws.cell(row=3, column=7, value=4)
+
+    ws.cell(row=9, column=5, value="Consultorio de valoración adultos")
+    ws.cell(row=9, column=6, value=4)
+    ws.cell(row=9, column=7, value=1)
+
+    m = _servicio_urgencias_tabla_por_coincidencia_etiquetas(ws, ["Consultorio de valoración adultos"])
+    assert m["consultorio de valoración adultos"] == (4.0, 1.0)
 
 
 def test_resolver_encuentra_por_coincidencia_de_etiqueta_sin_depender_del_header():
