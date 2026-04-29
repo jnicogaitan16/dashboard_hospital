@@ -98,6 +98,7 @@ class GraficoDatosSerieSerializer(serializers.Serializer):
 class GraficoDatosResponseSerializer(serializers.Serializer):
     grafico = DimGraficoSerializer()
     series = GraficoDatosSerieSerializer(many=True)
+    tiempo = DimTiempoSerializer(required=False, allow_null=True)
 
 
 class DashboardResumenSerializer(serializers.Serializer):
@@ -144,4 +145,5 @@ class CargarFichaResponseSerializer(serializers.Serializer):
     hojas_versionadas = serializers.DictField(child=serializers.UUIDField())
     inserted_ocupacion = serializers.IntegerField()
     inserted_graficos = serializers.IntegerField()
+    grafico_facts_upsert = serializers.IntegerField(required=False, default=0)
 

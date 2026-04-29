@@ -82,3 +82,11 @@ class FactAvisosSemanalAdmin(admin.ModelAdmin):
     list_display = ("tiempo", "servicio", "subservicio", "origen_aviso", "cantidad", "hoja_version")
     list_filter = ("tiempo", "servicio", "origen_aviso")
     search_fields = ("servicio__nombre", "origen_aviso__nombre", "hoja_version__nombre_hoja")
+
+
+@admin.register(models.FactGraficoSemanal)
+class FactGraficoSemanalAdmin(admin.ModelAdmin):
+    list_display = ("tiempo", "grafico")
+    list_filter = ("tiempo", "grafico")
+    search_fields = ("grafico__codigo", "grafico__nombre")
+    ordering = ("-tiempo__fecha_inicio", "grafico__nombre")

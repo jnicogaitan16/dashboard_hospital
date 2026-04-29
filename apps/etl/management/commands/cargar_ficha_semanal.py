@@ -139,4 +139,5 @@ class Command(BaseCommand):
         self.stdout.write(f"hojas_versionadas={result.hojas_versionadas}")
         self.stdout.write(f"inserted_ocupacion={result.inserted_ocupacion}")
         self.stdout.write(f"inserted_graficos={result.inserted_graficos}")
+        self.stdout.write(f"grafico_facts_upsert={result.grafico_facts_upsert}")
 

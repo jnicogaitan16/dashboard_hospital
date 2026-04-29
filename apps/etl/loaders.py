@@ -30,6 +30,7 @@ class LoadResult:
     hojas_versionadas: dict[str, str]
     inserted_ocupacion: int
     inserted_graficos: int
+    grafico_facts_upsert: int
 
 
 def _read_excel_pct_operacion_pma(xlsx_path: str) -> Decimal | None:
@@ -205,6 +206,7 @@ def load_ficha_semanal(
 
     # DimGrafico (config JSON): creamos/actualizamos por título como "codigo" normalizado.
     inserted_graficos = 0
+    grafico_facts_upsert = 0
     if graficas_rows:
         def _code_base_from_title(t: str) -> str:
             t = (t or "").strip().lower()
@@ -317,12 +319,20 @@ def load_ficha_semanal(
                     data = normalized
 
                 series.append({"label": label, "data": data, "renderAs": render_as, "yAxisID": y_axis})
-            g.config = {
+            config_payload = {
                 **(g.config or {}),
                 "source": "excel_charts",
                 "series": series,
                 **(chart_meta.get(code) or {}),
             }
+            g.config = config_payload
+
+            dw.FactGraficoSemanal.objects.update_or_create(
+                tiempo=tiempo,
+                grafico=g,
+                defaults={"config": config_payload},
+            )
+            grafico_facts_upsert += 1
 
             # Si el nombre quedó igual al código (legacy), lo corregimos al título del Excel.
             if (g.nombre or "").strip() == (g.codigo or "").strip():
@@ -340,5 +350,6 @@ def load_ficha_semanal(
         hojas_versionadas=hojas_versionadas,
         inserted_ocupacion=len(fact_ocu),
         inserted_graficos=inserted_graficos,
+        grafico_facts_upsert=grafico_facts_upsert,
     )
 

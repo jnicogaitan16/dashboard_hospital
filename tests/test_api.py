@@ -7,6 +7,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.api.tiempo_filtros import mensaje_si_rango_fechas_invalido
+from apps.core.models import DimGrafico, DimTiempo, FactGraficoSemanal
 
 
 class APITests(TestCase):
@@ -80,6 +81,60 @@ class APITests(TestCase):
             {"fecha_desde": "2026-02-10", "fecha_hasta": "2026-02-01"},
         )
         assert r.status_code == 400
+
+    def test_graficos_datos_filtra_por_semana_fact_grafico_semanal(self):
+        """Varias cargas semanales: /datos/ debe leer el snapshot de la semana del filtro."""
+        g = DimGrafico.objects.create(
+            codigo="grafico_test_api_z",
+            nombre="G test",
+            es_activo=True,
+            config={},
+        )
+        t1 = DimTiempo.objects.create(
+            year=2026,
+            semana_iso=2,
+            fecha_inicio=date(2026, 1, 5),
+            fecha_fin=date(2026, 1, 11),
+            metadata={},
+        )
+        t2 = DimTiempo.objects.create(
+            year=2026,
+            semana_iso=3,
+            fecha_inicio=date(2026, 1, 12),
+            fecha_fin=date(2026, 1, 18),
+            metadata={},
+        )
+        cfg1 = {
+            "source": "excel_charts",
+            "series": [{"label": "L", "data": [{"x": "A", "y": 1.0}], "renderAs": "bar", "yAxisID": "y"}],
+        }
+        cfg2 = {
+            "source": "excel_charts",
+            "series": [{"label": "L", "data": [{"x": "A", "y": 9.0}], "renderAs": "bar", "yAxisID": "y"}],
+        }
+        FactGraficoSemanal.objects.create(tiempo=t1, grafico=g, config=cfg1)
+        FactGraficoSemanal.objects.create(tiempo=t2, grafico=g, config=cfg2)
+
+        r = self.client.get(
+            f"/api/graficos/{g.codigo}/datos/",
+            {"fecha_desde": "2026-01-05", "fecha_hasta": "2026-01-10"},
+        )
+        assert r.status_code == 200
+        assert r.data["series"][0]["data"][0]["y"] == "1.000"
+
+        r2 = self.client.get(
+            f"/api/graficos/{g.codigo}/datos/",
+            {"fecha_desde": "2026-01-12", "fecha_hasta": "2026-01-18"},
+        )
+        assert r2.status_code == 200
+        assert r2.data["series"][0]["data"][0]["y"] == "9.000"
+
+        r3 = self.client.get(
+            f"/api/graficos/{g.codigo}/datos/",
+            {"fecha_desde": "2026-01-05", "fecha_hasta": "2026-01-18"},
+        )
+        assert r3.status_code == 200
+        assert r3.data["series"][0]["data"][0]["y"] == "9.000"
 
     def test_simulacion_rango_fechas_invalido(self):
         r = self.client.post(

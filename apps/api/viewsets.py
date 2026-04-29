@@ -25,11 +25,21 @@ from apps.core.models import (
     DimHojaVersion,
     DimTiempo,
     FactAvisosSemanal,
+    FactGraficoSemanal,
     FactOcupacionSemanal,
 )
 from apps.etl.extractors import ExtractorCalculoOcupacion, ExtractorGraficas
 from apps.etl.loaders import load_ficha_semanal
 from apps.etl.transformers import transform_graficas, transform_ocupacion
+
+
+def _cfg_grafico_para_tiempo(g: DimGrafico, tiempo_ref: DimTiempo | None) -> dict:
+    """Series persistidas por semana (``FactGraficoSemanal``) o plantilla en ``DimGrafico``."""
+    if tiempo_ref is not None:
+        fact = FactGraficoSemanal.objects.filter(grafico=g, tiempo=tiempo_ref).only("config").first()
+        if fact and isinstance(fact.config, dict) and fact.config:
+            return fact.config
+    return g.config or {}
 
 
 def _normalize_pct_value(y: Decimal) -> Decimal:
@@ -117,11 +127,11 @@ def _best_disp_ocup_pct_triple(
     return None if best is None else (best[1], best[2], best[3])
 
 
-def _uci_camas_desde_dim_grafico_codigo(codigo: str) -> tuple[int, int] | None:
+def _uci_camas_desde_dim_grafico_codigo(codigo: str, tiempo_ref: DimTiempo | None = None) -> tuple[int, int] | None:
     g = DimGrafico.objects.filter(codigo=codigo, es_activo=True).first()
     if not g:
         return None
-    cfg = g.config or {}
+    cfg = _cfg_grafico_para_tiempo(g, tiempo_ref)
     if cfg.get("source") != "excel_charts":
         return None
 
@@ -177,7 +187,7 @@ def _uci_camas_desde_dim_grafico_codigo(codigo: str) -> tuple[int, int] | None:
     return disp_i, ocup_i
 
 
-def _uci_camas_desde_dim_graficos() -> tuple[int, int, str] | None:
+def _uci_camas_desde_dim_graficos(tiempo_ref: DimTiempo | None = None) -> tuple[int, int, str] | None:
     """
     Busca UCI en cualquier `DimGrafico` activo (no depende del `codigo`, que puede quedar desalineado
     con el título si Excel/openpyxl entregan títulos inconsistentes).
@@ -187,7 +197,7 @@ def _uci_camas_desde_dim_graficos() -> tuple[int, int, str] | None:
     codigos: list[str] = []
 
     for g in DimGrafico.objects.filter(es_activo=True).order_by("nombre"):
-        cfg = g.config or {}
+        cfg = _cfg_grafico_para_tiempo(g, tiempo_ref)
         if cfg.get("source") != "excel_charts":
             continue
 
@@ -265,7 +275,7 @@ def _kpi_ocupacion_reps(tiempo: DimTiempo) -> tuple[int, int, Decimal, dict]:
             }
         )
 
-    uci = _uci_camas_desde_dim_graficos()
+    uci = _uci_camas_desde_dim_graficos(tiempo)
     uci_row = None
     if uci is not None:
         u_disp, u_ocup, u_codigos = uci
@@ -307,12 +317,10 @@ def _kpi_ocupacion_reps(tiempo: DimTiempo) -> tuple[int, int, Decimal, dict]:
     return disp, ocup, pct.quantize(Decimal("0.001")), meta
 
 
-def _kpi_ocupacion_desde_dim_graficos() -> tuple[int, int, Decimal] | None:
+def _kpi_ocupacion_desde_dim_graficos(tiempo_ref: DimTiempo | None = None) -> tuple[int, int, Decimal] | None:
     """
-    KPI global alineado con los gráficos del Excel (DimGrafico.config).
-
-    Suma todas las categorías (x) de todos los gráficos activos (misma lógica base que
-    al sumar manualmente lo que ves en `/graficos/`).
+    KPI global alineado con los gráficos del Excel (``FactGraficoSemanal`` por semana
+    o ``DimGrafico.config`` si aún no hay hecho).
     """
     total_disp = Decimal("0")
     total_ocup = Decimal("0")
@@ -321,7 +329,7 @@ def _kpi_ocupacion_desde_dim_graficos() -> tuple[int, int, Decimal] | None:
     any_point = False
 
     for g in graficos:
-        cfg = g.config or {}
+        cfg = _cfg_grafico_para_tiempo(g, tiempo_ref)
         if cfg.get("source") != "excel_charts":
             continue
         series = cfg.get("series")
@@ -486,7 +494,7 @@ class DashboardViewSet(viewsets.ViewSet):
                     "alcance_temporal": "Totales de camas y %: última semana del rango (evita contar varias veces las mismas camas).",
                 }
         elif modo in {"graficos", "dim_grafico"}:
-            kpi = _kpi_ocupacion_desde_dim_graficos()
+            kpi = _kpi_ocupacion_desde_dim_graficos(tiempo_ref)
             if kpi is None:
                 disp, ocup, pct, meta = _kpi_ocupacion_reps(tiempo_ref)
                 fuente = "reps_mixto_fact_dim_grafico_fallback"
@@ -501,7 +509,10 @@ class DashboardViewSet(viewsets.ViewSet):
                 meta = None
                 if multi:
                     meta = {
-                        "nota": "Varias semanas en el filtro: el subtítulo indica el rango; el KPI refleja los gráficos Excel vigentes (instantánea global)."
+                        "nota": (
+                            "Varias semanas en el filtro: los totales de camas y % usan la última semana del rango "
+                            "(``FactGraficoSemanal`` / gráficos Excel por semana)."
+                        ),
                     }
         else:
             qs_ocu = FactOcupacionSemanal.objects.filter(tiempo=tiempo_ref)
@@ -690,10 +701,47 @@ class GraficosViewSet(viewsets.ViewSet):
         if not grafico:
             return Response({"detail": "Gráfico no encontrado"}, status=status.HTTP_404_NOT_FOUND)
 
-        # Si el ETL persistió series extraídas del Excel, se priorizan.
-        cfg = grafico.config or {}
+        tiempo_sel: DimTiempo | None = None
+        fact: FactGraficoSemanal | None = None
+
+        if fd is not None or fh is not None:
+            ids = ids_tiempos_o_vacio(fd, fh)
+            if not ids:
+                return Response(
+                    {"detail": "No hay semanas ISO que intersecten el rango de fechas indicado."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            fact = (
+                FactGraficoSemanal.objects.filter(grafico=grafico, tiempo_id__in=ids)
+                .select_related("tiempo")
+                .order_by("-tiempo__fecha_inicio")
+                .first()
+            )
+            if not fact:
+                return Response(
+                    {"detail": "No hay datos de gráficos guardados para el período seleccionado."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            tiempo_sel = fact.tiempo
+        else:
+            fact = (
+                FactGraficoSemanal.objects.filter(grafico=grafico)
+                .select_related("tiempo")
+                .order_by("-tiempo__fecha_inicio")
+                .first()
+            )
+            if fact:
+                tiempo_sel = fact.tiempo
+
+        cfg = (fact.config if fact and isinstance(fact.config, dict) else None) or (grafico.config or {})
         if cfg.get("source") == "excel_charts" and isinstance(cfg.get("series"), list):
-            payload = {"grafico": sz.DimGraficoSerializer(grafico).data, "series": cfg["series"]}
+            g_data = sz.DimGraficoSerializer(grafico).data
+            g_data["config"] = cfg
+            payload: dict = {"grafico": g_data, "series": cfg["series"]}
+            if tiempo_sel is not None:
+                payload["tiempo"] = sz.DimTiempoSerializer(tiempo_sel).data
+            else:
+                payload["tiempo"] = None
             return Response(sz.GraficoDatosResponseSerializer(payload).data, status=status.HTTP_200_OK)
 
         # Fallback: dataset genérico basado en ocupación semanal agregada.
@@ -729,6 +777,7 @@ class GraficosViewSet(viewsets.ViewSet):
         payload = {
             "grafico": sz.DimGraficoSerializer(grafico).data,
             "series": [{"label": "Ocupación (%)", "data": serie_data}],
+            "tiempo": None,
         }
         return Response(sz.GraficoDatosResponseSerializer(payload).data, status=status.HTTP_200_OK)
 
@@ -870,6 +919,7 @@ class CargarFichaViewSet(viewsets.ViewSet):
             "hojas_versionadas": result.hojas_versionadas,
             "inserted_ocupacion": result.inserted_ocupacion,
             "inserted_graficos": result.inserted_graficos,
+            "grafico_facts_upsert": result.grafico_facts_upsert,
         }
         return Response(sz.CargarFichaResponseSerializer(payload).data, status=status.HTTP_201_CREATED)
 

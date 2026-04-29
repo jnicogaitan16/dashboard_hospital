@@ -222,3 +222,28 @@ class DimGrafico(models.Model):
         indexes = [
             models.Index(fields=["es_activo", "nombre"]),
         ]
+
+
+class FactGraficoSemanal(models.Model):
+    """
+    Snapshot de series del Excel (GRAFICAS) por semana y por gráfico.
+
+    ``DimGrafico`` es catálogo estable (código/nombre); este hecho guarda el
+    ``config`` (series, excel_chart, source) de cada carga para poder filtrar
+    por ``DimTiempo`` sin sobrescribir la historia al subir otra ficha.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tiempo = models.ForeignKey(DimTiempo, on_delete=models.PROTECT, related_name="fact_grafico_semanal")
+    grafico = models.ForeignKey(DimGrafico, on_delete=models.PROTECT, related_name="fact_grafico_semanal")
+    config = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "fact_grafico_semanal"
+        constraints = [
+            models.UniqueConstraint(fields=["tiempo", "grafico"], name="uq_fact_grafico_semanal_tiempo_grafico"),
+        ]
+        indexes = [
+            models.Index(fields=["tiempo", "grafico"]),
+            models.Index(fields=["grafico", "tiempo"]),
+        ]
