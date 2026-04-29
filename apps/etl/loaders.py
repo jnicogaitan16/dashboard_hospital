@@ -52,6 +52,210 @@ def _read_excel_pct_operacion_pma(xlsx_path: str) -> Decimal | None:
         wb.close()
 
 
+def _read_excel_reps_uci_intermedios_desde_calculo(
+    xlsx_path: str,
+) -> dict[str, int] | None:
+    """
+    Lee UCI + Intermedios desde hoja `Cálculo` (consolidado de camas censables).
+
+    En los archivos observados, los rótulos aparecen como:
+    - "Cuidados intensivos adultos" (fila) y en la fila siguiente los valores:
+      O = habilitadas, P = ocupadas
+    - "Cuidados  intermedios adultos" (puede tener doble espacio)
+
+    Retorna un dict con:
+    - reps_uci_intens_disp / reps_uci_intens_ocup
+    - reps_uci_inter_disp / reps_uci_inter_ocup
+    """
+    from openpyxl import load_workbook
+
+    wb = load_workbook(xlsx_path, read_only=True, data_only=True)
+    try:
+        if "Cálculo" not in wb.sheetnames:
+            return None
+        ws = wb["Cálculo"]
+
+        def norm(s: str) -> str:
+            # Normalización fuerte: colapsa espacios, quita tildes y puntuación básica.
+            import unicodedata
+            s = " ".join((s or "").strip().split()).upper()
+            s = unicodedata.normalize("NFKD", s)
+            s = "".join(ch for ch in s if not unicodedata.combining(ch))
+            # Reemplazos comunes
+            s = s.replace(".", " ").replace(":", " ").replace("-", " ")
+            s = " ".join(s.split())
+            return s
+
+        def as_int(v) -> int | None:
+            if v is None:
+                return None
+            try:
+                return int(float(v))
+            except Exception:
+                return None
+
+        def _matches_kind(txt: str, kind: str) -> bool:
+            """
+            kind: 'intens' o 'inter'
+            Acepta variantes (p.ej. "UCI", "Cuidados intensivos", "Intermedios", etc.)
+            """
+            t = norm(txt)
+            if not t:
+                return False
+            if kind == "intens":
+                return ("INTENS" in t) or ("UCI" in t and "INTERMED" not in t)
+            if kind == "inter":
+                return "INTERMED" in t
+            return False
+
+        def find_pair(kind: str) -> tuple[int | None, int | None] | None:
+            max_r = min(int(getattr(ws, "max_row", 0) or 200), 500)
+            for r in range(1, max_r + 1):
+                # En plantillas reales el rótulo puede estar en B o M.
+                vb_raw = str(ws.cell(row=r, column=2).value or "")   # B
+                vm_raw = str(ws.cell(row=r, column=13).value or "")  # M
+                if _matches_kind(vb_raw, kind) or _matches_kind(vm_raw, kind):
+                    disp = as_int(ws.cell(row=r + 1, column=15).value)  # O
+                    ocup = as_int(ws.cell(row=r + 1, column=16).value)  # P
+                    # Guardrail: solo aceptar si hay números.
+                    if disp is None or ocup is None:
+                        continue
+                    return disp, ocup
+            return None
+
+        intens = find_pair("intens")
+        inter = find_pair("inter")
+        if not intens or not inter:
+            return None
+        d1, o1 = intens
+        d2, o2 = inter
+        if None in (d1, o1, d2, o2):
+            return None
+
+        return {
+            "reps_uci_intens_disp": int(d1),
+            "reps_uci_intens_ocup": int(o1),
+            "reps_uci_inter_disp": int(d2),
+            "reps_uci_inter_ocup": int(o2),
+        }
+    finally:
+        wb.close()
+
+
+def _read_excel_reps_4_bloques_desde_calculo(xlsx_path: str) -> dict[str, int] | None:
+    """
+    Extrae los 4 bloques censables desde hoja `Cálculo`, usando columnas juntas:
+    - O = Total (habilitadas)
+    - P = Ocupados
+
+    Bloques:
+    - U-2.4.2. Hospitalización adultos (medicina interna): suma Unipersonales/Comunes/Aislados
+    - U-2.4.4. Hospitalización adultos (cirugía): suma Unipersonales/Comunes/Aislados
+    - U-2.4.8. Cuidados intensivos adultos: par directo (fila siguiente)
+    - U-2.4.8. Cuidados intermedios adultos: par directo (fila siguiente)
+    """
+    from openpyxl import load_workbook
+
+    wb = load_workbook(xlsx_path, read_only=True, data_only=True)
+    try:
+        if "Cálculo" not in wb.sheetnames:
+            return None
+        ws = wb["Cálculo"]
+
+        def as_int(v) -> int | None:
+            if v is None:
+                return None
+            try:
+                return int(float(v))
+            except Exception:
+                return None
+
+        def nrm(s: str) -> str:
+            import unicodedata
+
+            s = " ".join((s or "").strip().split()).upper()
+            s = unicodedata.normalize("NFKD", s)
+            s = "".join(ch for ch in s if not unicodedata.combining(ch))
+            return s
+
+        def is_code_cell(v) -> bool:
+            t = str(v or "").strip().upper()
+            return t.startswith("U-") or t.startswith("C-") or t.startswith("U+C")
+
+        def find_row_by_code(code: str) -> int | None:
+            want = code.strip().upper()
+            max_r = min(int(getattr(ws, "max_row", 0) or 200), 600)
+            for r in range(1, max_r + 1):
+                a = str(ws.cell(row=r, column=1).value or "").strip().upper()
+                if a == want:
+                    return r
+            return None
+
+        def sum_hosp_block(code: str) -> tuple[int, int] | None:
+            r0 = find_row_by_code(code)
+            if not r0:
+                return None
+            disp = 0
+            ocup = 0
+            for r in range(r0 + 1, r0 + 20):
+                a = ws.cell(row=r, column=1).value
+                if a and is_code_cell(a):
+                    break
+                label = nrm(str(ws.cell(row=r, column=13).value or ""))  # M
+                if not label:
+                    continue
+                if not ("UNIPERSONAL" in label or "COMUN" in label or "AISLAD" in label):
+                    continue
+                d = as_int(ws.cell(row=r, column=15).value)  # O
+                o = as_int(ws.cell(row=r, column=16).value)  # P
+                if d is None or o is None:
+                    continue
+                disp += d
+                ocup += o
+            return disp, ocup
+
+        def find_uci_pair(kind: str) -> tuple[int, int] | None:
+            """
+            kind: 'intens' o 'inter'
+            Busca filas con código U-2.4.8. y decide intens/intermed según el texto en columna B.
+            """
+            max_r = min(int(getattr(ws, "max_row", 0) or 200), 700)
+            for r in range(1, max_r + 1):
+                a = str(ws.cell(row=r, column=1).value or "").strip().upper()
+                if a != "U-2.4.8.":
+                    continue
+                b = nrm(str(ws.cell(row=r, column=2).value or ""))
+                if kind == "intens" and ("INTENS" not in b and "UCI" not in b):
+                    continue
+                if kind == "inter" and "INTERMED" not in b:
+                    continue
+                d = as_int(ws.cell(row=r + 1, column=15).value)  # O
+                o = as_int(ws.cell(row=r + 1, column=16).value)  # P
+                if d is None or o is None:
+                    continue
+                return d, o
+            return None
+
+        u242 = sum_hosp_block("U-2.4.2.")
+        u244 = sum_hosp_block("U-2.4.4.")
+        intens = find_uci_pair("intens")
+        inter = find_uci_pair("inter")
+        if not (u242 and u244 and intens and inter):
+            return None
+
+        return {
+            "reps_u242_disp": int(u242[0]),
+            "reps_u242_ocup": int(u242[1]),
+            "reps_u244_disp": int(u244[0]),
+            "reps_u244_ocup": int(u244[1]),
+            "reps_uci_intens_disp": int(intens[0]),
+            "reps_uci_intens_ocup": int(intens[1]),
+            "reps_uci_inter_disp": int(inter[0]),
+            "reps_uci_inter_ocup": int(inter[1]),
+        }
+    finally:
+        wb.close()
+
 def _next_version(archivo: dw.DimArchivo, nombre_hoja: str) -> int:
     last = (
         dw.DimHojaVersion.objects.filter(archivo=archivo, nombre_hoja=nombre_hoja)
@@ -96,9 +300,12 @@ def load_ficha_semanal(
     )
 
     pct_pma = _read_excel_pct_operacion_pma(xlsx_path)
+    reps_4 = _read_excel_reps_4_bloques_desde_calculo(xlsx_path)
     md = dict(tiempo.metadata or {})
     if pct_pma is not None:
         md["excel_pct_operacion_pma"] = str(pct_pma)
+    if reps_4:
+        md.update(reps_4)
     dw.DimTiempo.objects.filter(pk=tiempo.pk).update(
         fecha_inicio=fecha_inicio,
         fecha_fin=fecha_fin,

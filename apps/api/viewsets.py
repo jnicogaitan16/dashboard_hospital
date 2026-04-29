@@ -297,6 +297,62 @@ def _uci_camas_desde_dim_graficos(tiempo_ref: DimTiempo | None = None) -> tuple[
 
 
 def _kpi_ocupacion_reps(tiempo: DimTiempo) -> tuple[int, int, Decimal, dict]:
+    # Fuente preferida: hoja `Cálculo` (O=Total, P=Ocupados) persistida en DimTiempo.metadata.
+    # Esto alinea el KPI con las validaciones del usuario (columnas Total/Ocupados juntas).
+    md = tiempo.metadata or {}
+    keys = (
+        "reps_u242_disp",
+        "reps_u242_ocup",
+        "reps_u244_disp",
+        "reps_u244_ocup",
+        "reps_uci_intens_disp",
+        "reps_uci_intens_ocup",
+        "reps_uci_inter_disp",
+        "reps_uci_inter_ocup",
+    )
+    if all(md.get(k) is not None for k in keys):
+        u242_d, u242_o = int(md["reps_u242_disp"]), int(md["reps_u242_ocup"])
+        u244_d, u244_o = int(md["reps_u244_disp"]), int(md["reps_u244_ocup"])
+        ui_d, ui_o = int(md["reps_uci_intens_disp"]), int(md["reps_uci_intens_ocup"])
+        um_d, um_o = int(md["reps_uci_inter_disp"]), int(md["reps_uci_inter_ocup"])
+        disp = u242_d + u244_d + ui_d + um_d
+        ocup = u242_o + u244_o + ui_o + um_o
+        pct = Decimal("0") if disp <= 0 else (Decimal(ocup) / Decimal(disp)) * Decimal("100")
+        meta = {
+            "criterio": "reps_4_bloques_desde_calculo",
+            "componentes": [
+                {
+                    "origen": "calculo_excel",
+                    "subservicio_codigo": "U-2.4.2.",
+                    "subservicio_nombre": "Hospitalización adultos (medicina interna)",
+                    "camas_disponibles": u242_d,
+                    "camas_ocupadas": u242_o,
+                },
+                {
+                    "origen": "calculo_excel",
+                    "subservicio_codigo": "U-2.4.4.",
+                    "subservicio_nombre": "Hospitalización adultos (cirugía)",
+                    "camas_disponibles": u244_d,
+                    "camas_ocupadas": u244_o,
+                },
+                {
+                    "origen": "calculo_excel",
+                    "subservicio_codigo": "U-2.4.8.",
+                    "subservicio_nombre": "Cuidados intensivos adultos",
+                    "camas_disponibles": ui_d,
+                    "camas_ocupadas": ui_o,
+                },
+                {
+                    "origen": "calculo_excel",
+                    "subservicio_codigo": "U-2.4.8.",
+                    "subservicio_nombre": "Cuidados intermedios adultos",
+                    "camas_disponibles": um_d,
+                    "camas_ocupadas": um_o,
+                },
+            ],
+        }
+        return disp, ocup, pct.quantize(Decimal("0.001")), meta
+
     codes = _reps_fact_codes()
     qs = FactOcupacionSemanal.objects.filter(tiempo=tiempo, subservicio__codigo__in=codes)
     agg = qs.values("subservicio__codigo", "subservicio__nombre").annotate(
@@ -307,22 +363,61 @@ def _kpi_ocupacion_reps(tiempo: DimTiempo) -> tuple[int, int, Decimal, dict]:
     disp = 0
     ocup = 0
     fact_rows: list[dict] = []
+    # Si el hecho ya trae UCI+intermedios (p.ej. U-2.4.8. desde "Cálculo Ocupación"),
+    # NO debemos volver a sumar UCI desde `dim_grafico` (evita doble conteo y desalineación 215 vs 226).
+    fact_incluye_uci_intermedios = False
+    # Desglose opcional (Excel hoja `Cálculo`): intensivos e intermedios por separado.
+    reps_uci_intens = (
+        md.get("reps_uci_intens_disp"),
+        md.get("reps_uci_intens_ocup"),
+    )
+    reps_uci_inter = (
+        md.get("reps_uci_inter_disp"),
+        md.get("reps_uci_inter_ocup"),
+    )
+    tiene_desglose_uci = all(v is not None for v in (*reps_uci_intens, *reps_uci_inter))
     for row in agg:
         d = int(row.get("camas_disponibles") or 0)
         o = int(row.get("camas_ocupadas") or 0)
         disp += d
         ocup += o
-        fact_rows.append(
-            {
-                "origen": "fact_ocupacion_semanal",
-                "subservicio_codigo": row.get("subservicio__codigo"),
-                "subservicio_nombre": row.get("subservicio__nombre"),
-                "camas_disponibles": d,
-                "camas_ocupadas": o,
-            }
-        )
+        sc = (row.get("subservicio__codigo") or "").strip()
+        if sc == "U-2.4.8." and d > 0:
+            fact_incluye_uci_intermedios = True
+        if sc == "U-2.4.8." and tiene_desglose_uci:
+            # Mostrar como 2 bloques (tal como Excel), conservando el mismo código.
+            d1, o1 = int(reps_uci_intens[0]), int(reps_uci_intens[1])
+            d2, o2 = int(reps_uci_inter[0]), int(reps_uci_inter[1])
+            fact_rows.append(
+                {
+                    "origen": "fact_ocupacion_semanal",
+                    "subservicio_codigo": "U-2.4.8.",
+                    "subservicio_nombre": "Cuidados intensivos adultos",
+                    "camas_disponibles": d1,
+                    "camas_ocupadas": o1,
+                }
+            )
+            fact_rows.append(
+                {
+                    "origen": "fact_ocupacion_semanal",
+                    "subservicio_codigo": "U-2.4.8.",
+                    "subservicio_nombre": "Cuidados intermedios adultos",
+                    "camas_disponibles": d2,
+                    "camas_ocupadas": o2,
+                }
+            )
+        else:
+            fact_rows.append(
+                {
+                    "origen": "fact_ocupacion_semanal",
+                    "subservicio_codigo": row.get("subservicio__codigo"),
+                    "subservicio_nombre": row.get("subservicio__nombre"),
+                    "camas_disponibles": d,
+                    "camas_ocupadas": o,
+                }
+            )
 
-    uci = _uci_camas_desde_dim_graficos(tiempo)
+    uci = None if fact_incluye_uci_intermedios else _uci_camas_desde_dim_graficos(tiempo)
     uci_row = None
     if uci is not None:
         u_disp, u_ocup, u_codigos = uci

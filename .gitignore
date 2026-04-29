@@ -36,6 +36,9 @@ htmlcov/
 .idea/
 .vscode/
 
+# Local cookies (no commitear)
+cookies.txt
+
 # Data files (decide explicitly if you want them tracked)
 uploads/*.xlsx
 uploads/**/*.xlsx

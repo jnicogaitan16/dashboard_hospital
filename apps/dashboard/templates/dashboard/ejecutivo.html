@@ -13,27 +13,19 @@
   <div class="row g-3">
     <div class="col-12 col-lg-8">
       <div class="row g-3">
-        <div class="col-12 col-md-4">
-          <div class="card shadow-sm">
-            <div class="card-body">
-              <div class="text-muted small">Total de camas habilitadas</div>
+        <div class="col-12 col-md-6">
+          <div class="card shadow-sm hb-card-kpi">
+            <div class="card-body text-center">
+              <div class="text-muted small">Camas habilitadas</div>
               <div id="kpiDisp" class="display-6 fw-semibold">—</div>
             </div>
           </div>
         </div>
-        <div class="col-12 col-md-4">
-          <div class="card shadow-sm">
-            <div class="card-body">
-              <div class="text-muted small">Total de camas ocupadas</div>
+        <div class="col-12 col-md-6">
+          <div class="card shadow-sm hb-card-kpi">
+            <div class="card-body text-center">
+              <div class="text-muted small">Camas ocupadas</div>
               <div id="kpiOcup" class="display-6 fw-semibold">—</div>
-            </div>
-          </div>
-        </div>
-        <div class="col-12 col-md-4">
-          <div class="card shadow-sm">
-            <div class="card-body">
-              <div class="text-muted small">Tasa de ocupación global</div>
-              <div id="kpiPct" class="display-6 fw-semibold">—</div>
             </div>
           </div>
         </div>
@@ -42,9 +34,9 @@
           <div class="card shadow-sm">
             <div class="card-body">
               <div class="d-flex justify-content-between align-items-center">
-                <h2 class="h6 m-0">Distribución: camas ocupadas y libres</h2>
+                <h2 class="h5 m-0 fw-semibold text-center w-100">Camas ocupadas y libres</h2>
               </div>
-              <div class="mt-3">
+              <div class="mt-3 hb-donut-wrap">
                 <canvas id="doughnut"></canvas>
               </div>
               <p class="text-muted small mt-2 mb-0" id="kpiFuente">—</p>
@@ -57,18 +49,20 @@
     <div class="col-12 col-lg-4">
       <div class="card shadow-sm mb-3">
         <div class="card-body">
-          <h2 class="h6">Mayor tasa de ocupación (5 bloques)</h2>
+          <h2 class="h6">Bloques más copados (ocupación)</h2>
           <ol id="topServicios" class="mb-0"></ol>
         </div>
       </div>
       <div class="card shadow-sm">
         <div class="card-body">
-          <h2 class="h6">Menor tasa de ocupación (5 bloques)</h2>
-          <ol id="bottomServicios" class="mb-0"></ol>
+          <div class="d-flex justify-content-between align-items-start gap-2">
+            <div>
+              <h2 class="h6 mb-1">Sugerencias operativas</h2>
+              <div class="text-muted small">Recomendaciones basadas en los 4 bloques censables.</div>
+            </div>
+          </div>
+          <ul id="sugerencias" class="list-unstyled mt-3 mb-0"></ul>
         </div>
-      </div>
-      <div class="alert alert-info mt-3 mb-0 small" id="hintRankings">
-        Agrupado por <strong>gran servicio</strong> (bloques U/C y zona complementaria). Los rankings y el gráfico se calculan para la semana seleccionada en el filtro.
       </div>
     </div>
   </div>
@@ -87,10 +81,10 @@
       60% { transform: translateX(-1px); }
       80% { transform: translateX(1px); }
     }
-    .hb-kpi-ok { color: #198754; }
-    .hb-kpi-warn { color: #ffc107; }
+    .hb-kpi-ok { color: var(--hb-ok); }
+    .hb-kpi-warn { color: var(--hb-warn); }
     .hb-alert-umbral {
-      color: #dc3545;
+      color: var(--hb-alert);
       border-radius: 0.5rem;
       padding: 0.1rem 0.35rem;
       display: inline-block;
@@ -100,20 +94,206 @@
     @media (prefers-reduced-motion: reduce) {
       .hb-alert-umbral { animation: none; }
     }
+
+    /* Visual polish (solo UI, sin tocar lógica) */
+    .hb-card-kpi .text-muted {
+      letter-spacing: .02em;
+    }
+    .hb-card-kpi .display-6 {
+      font-variant-numeric: tabular-nums;
+      line-height: 1.05;
+    }
+    #topServicios {
+      padding-left: 1.2rem;
+    }
+    #topServicios li .badge {
+      font-variant-numeric: tabular-nums;
+    }
+    .hb-donut-wrap {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    /* Badges sobrios para % por umbral */
+    .hb-badge{
+      font-variant-numeric: tabular-nums;
+      border: 1px solid rgba(15, 23, 42, .10);
+      font-weight: 700;
+    }
+    .hb-badge-ok{
+      background: rgba(31, 122, 74, .10);
+      color: #1f7a4a;
+    }
+    .hb-badge-warn{
+      background: rgba(184, 131, 0, .12);
+      color: #8a5b00;
+    }
+    .hb-badge-alert{
+      background: rgba(180, 35, 24, .10);
+      color: #b42318;
+    }
+    /* Tooltip sobrio para métricas de camas */
+    .hb-tooltip .tooltip-inner{
+      background: rgba(15, 23, 42, .94);
+      color: #f8fafc;
+      padding: .45rem .6rem;
+      border-radius: .5rem;
+      box-shadow: 0 10px 30px rgba(2, 6, 23, .25);
+      font-size: .78rem;
+      line-height: 1.15;
+      text-align: left;
+      max-width: 220px;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: .01em;
+    }
+    .hb-tooltip .tooltip-arrow::before{
+      border-top-color: rgba(15, 23, 42, .94) !important;
+      border-bottom-color: rgba(15, 23, 42, .94) !important;
+      border-left-color: rgba(15, 23, 42, .94) !important;
+      border-right-color: rgba(15, 23, 42, .94) !important;
+    }
+    /* Sugerencias operativas: jerarquía y “tarjeticas” */
+    .hb-sug-item{
+      padding: .6rem .7rem;
+      border: 1px solid rgba(15, 23, 42, .10);
+      border-radius: .75rem;
+      background: rgba(248, 250, 252, .55);
+      box-shadow: 0 8px 20px rgba(2, 6, 23, .05);
+    }
+    .hb-sug-title{
+      font-weight: 800;
+      letter-spacing: .01em;
+      font-variant-numeric: tabular-nums;
+    }
+    .hb-sug-sub{
+      color: rgba(51, 65, 85, .92);
+    }
+    .hb-sug-meta{
+      color: rgba(100, 116, 139, .95);
+      font-size: .78rem;
+      margin-top: .2rem;
+    }
+    .hb-sug-pill{
+      display: inline-flex;
+      align-items: center;
+      gap: .35rem;
+      padding: .18rem .5rem;
+      border-radius: 999px;
+      border: 1px solid rgba(15, 23, 42, .12);
+      background: rgba(255,255,255,.75);
+      font-weight: 800;
+      font-size: .78rem;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .hb-sug-dot{
+      width: .5rem;
+      height: .5rem;
+      border-radius: 999px;
+      background: rgba(100, 116, 139, .65);
+      flex: 0 0 auto;
+      margin-top: .35rem;
+    }
+    .hb-sug-dot-move{ background: rgba(43, 92, 171, .75); }
+    .hb-sug-dot-alert{ background: rgba(180, 35, 24, .75); }
+    .hb-sug-dot-info{ background: rgba(184, 131, 0, .75); }
+    :root {
+      /* Paleta más sobria (menos brillante) */
+      --hb-accent: #b42318; /* rojo sobrio */
+      --hb-accent-soft: rgba(180, 35, 24, 0.14);
+      --hb-blockbar: #2b5cab; /* azul sobrio */
+      --hb-ok: #1f7a4a;
+      --hb-warn: #b88300;
+      --hb-alert: #b42318;
+    }
   </style>
   <script>
     const elDisp = document.getElementById('kpiDisp');
     const elOcup = document.getElementById('kpiOcup');
-    const elPct = document.getElementById('kpiPct');
     const elFuente = document.getElementById('kpiFuente');
     const topOl = document.getElementById('topServicios');
-    const bottomOl = document.getElementById('bottomServicios');
+    const sugUl = document.getElementById('sugerencias');
 
     const doughnutCtx = document.getElementById('doughnut');
     let doughnut;
 
     function fmtInt(n) { return new Intl.NumberFormat('es-CO').format(n); }
     function fmtPct(n) { return `${Number(n).toFixed(1)}%`; }
+    function clampPct(n) {
+      const x = Number(n);
+      if (Number.isNaN(x)) return 0;
+      return Math.max(0, Math.min(100, x));
+    }
+
+    function setAccentFromPct(pctNum) {
+      // Usar exactamente los mismos umbrales de la UI:
+      // - OK (<70): verde
+      // - WARN (>=70 y <95): amarillo
+      // - ALERT (>=95): rojo
+      let accent = getComputedStyle(document.documentElement).getPropertyValue('--hb-alert').trim() || '#b42318';
+      let accentSoft = 'rgba(180, 35, 24, 0.14)';
+      if (!Number.isNaN(pctNum) && pctNum < 70.0) {
+        accent = getComputedStyle(document.documentElement).getPropertyValue('--hb-ok').trim() || '#1f7a4a';
+        accentSoft = 'rgba(31, 122, 74, 0.14)';
+      } else if (!Number.isNaN(pctNum) && pctNum >= 70.0 && pctNum < 95.0) {
+        accent = getComputedStyle(document.documentElement).getPropertyValue('--hb-warn').trim() || '#b88300';
+        accentSoft = 'rgba(184, 131, 0, 0.16)';
+      }
+      document.documentElement.style.setProperty('--hb-accent', accent);
+      document.documentElement.style.setProperty('--hb-accent-soft', accentSoft);
+      return { accent, accentSoft };
+    }
+
+    // Plugin Chart.js: texto centrado en el donut (tasa de ocupación).
+    const hbCenterTextPlugin = {
+      id: 'hbCenterText',
+      beforeDraw(chart, _args, pluginOptions) {
+        const opts = pluginOptions || {};
+        const title = (opts.title || '').toString();
+        const value = (opts.value || '').toString();
+        if (!title && !value) return;
+
+        const { ctx, chartArea } = chart;
+        if (!chartArea) return;
+        const cx = (chartArea.left + chartArea.right) / 2;
+        const cy = (chartArea.top + chartArea.bottom) / 2;
+
+        const accent = opts.color || getComputedStyle(document.documentElement).getPropertyValue('--hb-accent').trim() || '#b42318';
+        const muted = getComputedStyle(document.documentElement).getPropertyValue('--hb-muted').trim() || '#64748b';
+
+        const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const isAlert = !!opts.alert && !prefersReduced;
+        const t = Date.now();
+        const shakeX = isAlert ? Math.sin(t / 35) * 1.5 : 0;
+        const shakeY = isAlert ? Math.sin(t / 55) * 1.1 : 0;
+        const pulse = isAlert ? (0.70 + 0.30 * (0.5 + 0.5 * Math.sin(t / 180))) : 1;
+
+        const w = chartArea.right - chartArea.left;
+        // Jerarquía: título pequeño, valor dominante.
+        const titleSize = Math.max(11, Math.min(14, w * 0.028));
+        const valueSize = Math.max(26, Math.min(52, w * 0.10));
+
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        // Título
+        if (title) {
+          ctx.fillStyle = muted;
+          ctx.font = `600 ${titleSize}px system-ui, -apple-system, Segoe UI, Roboto, Arial`;
+          ctx.fillText(title, cx + shakeX, cy - (valueSize * 0.40) + shakeY);
+        }
+
+        // Valor
+        if (value) {
+          ctx.fillStyle = accent;
+          ctx.font = `800 ${valueSize}px system-ui, -apple-system, Segoe UI, Roboto, Arial`;
+          ctx.globalAlpha = pulse;
+          ctx.fillText(value, cx + shakeX, cy + (valueSize * 0.24) + shakeY);
+        }
+
+        ctx.restore();
+      }
+    };
 
     function validarSemanaUI() {
       const year = document.getElementById('year')?.value?.trim();
@@ -156,41 +336,421 @@
       return url;
     }
 
-    /**
-     * Unifica variantes como "U+C 4", "U+C-4", "U+C  4" para no duplicar filas en el ranking.
-     */
-    function claveGranServicio(codigoRaw) {
-      const c = String(codigoRaw || '').trim();
-      if (!c) return '—';
-      const ucp = c.match(/^U\+C\s*[-.\s]*(\d+)/i);
-      if (ucp) return `U+C-${ucp[1]}`;
-      const um = c.match(/^(U-\d+)/i);
-      if (um) return um[1].replace(/^u-/i, 'U-');
-      const cm = c.match(/^(C-\d+)/i);
-      if (cm) return cm[1].replace(/^c-/i, 'C-');
-      return c.replace(/\s+/g, ' ').trim();
+    function claveSubservicio(it) {
+      const ss = (it?.subservicio_codigo || '').toString().trim();
+      if (ss) return ss;
+      const s = (it?.servicio_codigo || '').toString().trim();
+      return s || '—';
     }
 
-    function etiquetaGranServicio(clave, nombresVistos) {
-      const nombres = [...nombresVistos].filter(Boolean);
-      const preferido = nombres.sort((a, b) => b.length - a.length)[0];
-      const m = /^U\+C-(\d+)$/.exec(clave);
-      if (m) return `Zona complementaria U+C (bloque ${m[1]})`;
-      const m2 = /^U-(\d+)$/.exec(clave);
-      if (m2) return `Hospitalización (bloque U-${m2[1]})`;
-      const mC = /^C-(\d+)$/.exec(clave);
-      if (mC) return `Consulta externa y afines (bloque C-${mC[1]})`;
-      if (preferido && !/^U[+-]/i.test(preferido)) return preferido;
-      return preferido || clave;
+    function etiquetaSubservicio(it) {
+      const code = claveSubservicio(it);
+      const nombre = (it?.subservicio_nombre || it?.servicio_nombre || '').toString().trim();
+      if (nombre) return `${code} — ${nombre}`;
+      return code;
     }
 
     function renderList(el, rows) {
       el.innerHTML = '';
       for (const r of rows) {
         const li = document.createElement('li');
-        const nombre = r.servicio_etiqueta || r.servicio_nombre || r.servicio_codigo;
-        li.textContent = `${nombre} — ${fmtPct(r.ocupacion_pct)}`;
+        li.className = 'mb-2';
+
+        const nombre = r.etiqueta || r.subservicio_codigo || r.servicio_codigo || '—';
+        const pct = clampPct(r.ocupacion_pct);
+        const disp = Number(r.disp || 0);
+        const ocup = Number(r.ocup || 0);
+        const libres = Math.max(0, disp - ocup);
+
+        const badgeClass =
+          pct >= 95 ? 'hb-badge hb-badge-alert' :
+          pct >= 70 ? 'hb-badge hb-badge-warn' :
+          'hb-badge hb-badge-ok';
+
+        const rowTop = document.createElement('div');
+        rowTop.className = 'd-flex justify-content-between align-items-start gap-2';
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'small fw-semibold';
+        nameEl.textContent = nombre;
+        nameEl.dataset.bsToggle = 'tooltip';
+        nameEl.dataset.hbDisp = String(disp);
+        nameEl.dataset.hbOcup = String(ocup);
+        nameEl.dataset.hbLibres = String(libres);
+
+        const badgeEl = document.createElement('div');
+        badgeEl.className = `badge ${badgeClass}`;
+        badgeEl.textContent = fmtPct(pct);
+        badgeEl.dataset.bsToggle = 'tooltip';
+        badgeEl.dataset.hbDisp = String(disp);
+        badgeEl.dataset.hbOcup = String(ocup);
+        badgeEl.dataset.hbLibres = String(libres);
+
+        rowTop.appendChild(nameEl);
+        rowTop.appendChild(badgeEl);
+
+        const progressWrap = document.createElement('div');
+        progressWrap.className = 'progress mt-1';
+        progressWrap.style.height = '8px';
+
+        const bar = document.createElement('div');
+        bar.className = 'progress-bar';
+        bar.setAttribute('role', 'progressbar');
+        bar.style.width = `${pct}%`;
+        bar.style.backgroundColor = 'var(--hb-blockbar)';
+        bar.setAttribute('aria-valuenow', String(pct));
+        bar.setAttribute('aria-valuemin', '0');
+        bar.setAttribute('aria-valuemax', '100');
+
+        progressWrap.appendChild(bar);
+
+        li.appendChild(rowTop);
+        li.appendChild(progressWrap);
         el.appendChild(li);
+      }
+      // Activar tooltips de Bootstrap dentro del contenedor.
+      try {
+        const nodes = el.querySelectorAll('[data-bs-toggle="tooltip"]');
+        for (const n of nodes) {
+          if (!window.bootstrap?.Tooltip) continue;
+          window.bootstrap.Tooltip.getInstance(n)?.dispose();
+          new window.bootstrap.Tooltip(n, {
+            placement: 'top',
+            trigger: 'hover focus',
+            customClass: 'hb-tooltip',
+            delay: { show: 120, hide: 0 },
+            html: true,
+            title: (el) => {
+              const d = Number(el?.dataset?.hbDisp || 0);
+              const o = Number(el?.dataset?.hbOcup || 0);
+              const l = Number(el?.dataset?.hbLibres || 0);
+              if (!d || d <= 0) return 'Sin datos de camas';
+              return `<div><strong>${o}</strong>/<strong>${d}</strong> ocupadas</div><div style="opacity:.8">Libres: <strong>${l}</strong></div>`;
+            },
+          });
+        }
+      } catch (_) {}
+    }
+
+    function renderSugerencias(rows) {
+      if (!sugUl) return;
+      sugUl.innerHTML = '';
+
+      const items = (rows || []).map(r => {
+        const disp = Number(r.disp || 0);
+        const ocup = Number(r.ocup || 0);
+        const libres = Math.max(0, disp - ocup);
+        const pct = disp > 0 ? (ocup / disp) * 100 : 0;
+        return { ...r, disp, ocup, libres, pct };
+      });
+
+      // Umbrales (los mismos del panel).
+      const SAT_PCT = 95.0;
+      // Modelo analítico (reglas explícitas):
+      // - Objetivo: reducir saturación (>=95%) reubicando carga hacia bloques con holgura.
+      // - Restricción: mantener reservas mínimas (más estrictas en UCI/Intermedios).
+      // - Prioridad: para hospitalización, usar holgura en hospitalización (p.ej. MI) antes de tocar UCI/Intermedios.
+      // - Para UCI, priorizar step-down a Intermedios si hay holgura.
+      const DONOR_RESERVA_HOSP_MIN = 2;     // hospitalización: al menos 2 libres
+      const DONOR_RESERVA_UCI_MIN = 1;      // intensivos/intermedios: al menos 1 libre
+      const DONOR_RESERVA_HOSP_PCT = 0.05;  // además, 5% de la capacidad (si es mayor)
+      const DONOR_RESERVA_UCI_PCT = 0.10;   // UCI/Intermedios: 10% (si es mayor)
+
+      const sat = items
+        .filter(x => x.disp > 0 && x.pct >= SAT_PCT)
+        .sort((a, b) => b.pct - a.pct);
+
+      const suggestions = [];
+
+      function tipoBloque(x) {
+        const n = (x.etiqueta || '').toLowerCase();
+        if (n.includes('intensiv')) return 'uci';
+        if (n.includes('intermed')) return 'intermed';
+        if (n.includes('hospitaliz')) return 'hosp';
+        return 'otro';
+      }
+
+      function reservaMinima(x) {
+        const t = tipoBloque(x);
+        if (t === 'uci' || t === 'intermed') {
+          // Para directivos: garantizar "colchón" sin ser excesivamente conservador.
+          // Usamos floor para que 10% de 12 quede 1 (no 2), manteniendo al menos 1 libre.
+          return Math.max(DONOR_RESERVA_UCI_MIN, Math.floor(x.disp * DONOR_RESERVA_UCI_PCT));
+        }
+        // Hospitalización: misma idea (5% de 20 => 1), pero nunca bajar del mínimo.
+        return Math.max(DONOR_RESERVA_HOSP_MIN, Math.floor(x.disp * DONOR_RESERVA_HOSP_PCT));
+      }
+
+      // Necesidad como "exceso de ocupación" para llegar a 95%: pacientes/camas a reubicar.
+      const needs = sat.map(s => {
+        const maxOcup = Math.floor(s.disp * (SAT_PCT / 100));
+        const exceso = Math.max(0, s.ocup - maxOcup);
+        return { ...s, exceso };
+      }).filter(s => s.exceso > 0);
+
+      // Donantes: bloques NO saturados con holgura por encima de reserva mínima.
+      const donors = items
+        .filter(d => d.disp > 0 && d.pct < SAT_PCT && d.libres > 0)
+        .map(d => ({ ...d, reserva: reservaMinima(d), oferta: Math.max(0, d.libres - reservaMinima(d)) }))
+        .filter(d => d.oferta > 0)
+        .sort((a, b) => (b.oferta - a.oferta) || (a.pct - b.pct));
+
+      const asignaciones = []; // {from,to,n}
+
+      // Regla de prioridad de donantes según receptor:
+      // - Receptores hospitalización: preferir donantes hospitalización (no tocar UCI/intermed salvo no haya opción).
+      // - Receptores UCI: preferir intermedios como step-down; si no hay, no inventar.
+      function donorPriority(to, from) {
+        const tTo = tipoBloque(to);
+        const tFrom = tipoBloque(from);
+        if (tTo === 'hosp') {
+          if (tFrom === 'hosp') return 0;
+          return 10; // penaliza usar críticos para hospitalización
+        }
+        if (tTo === 'uci') {
+          if (tFrom === 'intermed') return 0;
+          if (tFrom === 'uci') return 5;
+          return 10;
+        }
+        return 5;
+      }
+
+      let totalOferta = donors.reduce((a, d) => a + d.oferta, 0);
+      let totalNecesita = needs.reduce((a, s) => a + s.exceso, 0);
+
+      if (needs.length > 0 && donors.length > 0 && totalOferta > 0) {
+        // Asignación balanceada: cuando hay varios bloques críticos (p.ej. 2 al 100%),
+        // repartimos "en rondas" para aliviar a todos, sin quedarnos solo con el más crítico.
+        while (totalOferta > 0 && totalNecesita > 0 && needs.length > 0) {
+          // Orden estable por criticidad (más exceso / más % primero).
+          needs.sort((a, b) => (b.exceso - a.exceso) || (b.pct - a.pct));
+          const round = [...needs];
+
+          for (const to of round) {
+            if (totalOferta <= 0 || totalNecesita <= 0) break;
+            if (!to || to.exceso <= 0) continue;
+
+            const orderedDonors = [...donors]
+              .filter(d => d.oferta > 0)
+              .sort((a, b) => (donorPriority(to, a) - donorPriority(to, b)) || (b.oferta - a.oferta));
+            const from = orderedDonors[0];
+            if (!from) break;
+
+            from.oferta -= 1;
+            to.exceso -= 1;
+            totalOferta -= 1;
+            totalNecesita -= 1;
+
+            const prev = asignaciones.find(x => x.from === from.etiqueta && x.to === to.etiqueta);
+            if (prev) prev.n += 1;
+            else asignaciones.push({ from: from.etiqueta, to: to.etiqueta, n: 1 });
+          }
+
+          for (let i = needs.length - 1; i >= 0; i--) {
+            if (needs[i].exceso <= 0) needs.splice(i, 1);
+          }
+        }
+
+        if (asignaciones.length > 0) {
+          // Mensaje resumido: agrupar por donante.
+          const byFrom = new Map();
+          for (const a of asignaciones) {
+            const arr = byFrom.get(a.from) || [];
+            arr.push(a);
+            byFrom.set(a.from, arr);
+          }
+          const parts = []; // [{from,total,dest:[{to,n}]}]
+          for (const [from, arr] of byFrom.entries()) {
+            const total = arr.reduce((s, x) => s + x.n, 0);
+            const dest = arr.map(x => ({ to: x.to, n: x.n }));
+            parts.push({ from, total, dest });
+          }
+          suggestions.push({
+            kind: 'move',
+            moves: parts,
+            satPct: SAT_PCT,
+          });
+        }
+      }
+
+      // 2) Alertas de saturación: destacar 100%/≥95% aunque no haya donantes.
+      for (const s of sat) {
+        if (suggestions.length >= 3) break;
+        if (s.pct >= 100 - 1e-6) {
+          suggestions.push({
+            kind: 'alert',
+            etiqueta: s.etiqueta,
+          });
+        }
+      }
+
+      // 3) Si no hay saturación, mostrar oportunidad de mejora: mayor holgura.
+      if (suggestions.length === 0) {
+        const best = [...items].sort((a, b) => (b.libres - a.libres) || (a.pct - b.pct))[0];
+        if (best && best.disp > 0) {
+          suggestions.push({
+            kind: 'info',
+            info: { etiqueta: best.etiqueta, libres: best.libres, pct: best.pct },
+          });
+        }
+      }
+
+      // Render
+      function renderSugItem(kind) {
+        const li = document.createElement('li');
+        li.className = 'mb-2';
+
+        const wrap = document.createElement('div');
+        wrap.className = 'hb-sug-item';
+
+        const head = document.createElement('div');
+        head.className = 'd-flex align-items-start justify-content-between gap-2';
+
+        const left = document.createElement('div');
+        left.className = 'd-flex align-items-start gap-2';
+
+        const dot = document.createElement('span');
+        dot.className = `hb-sug-dot ${
+          kind === 'move' ? 'hb-sug-dot-move' :
+          kind === 'alert' ? 'hb-sug-dot-alert' :
+          'hb-sug-dot-info'
+        }`;
+        dot.setAttribute('aria-hidden', 'true');
+
+        const content = document.createElement('div');
+        left.appendChild(dot);
+        left.appendChild(content);
+
+        const right = document.createElement('div');
+
+        head.appendChild(left);
+        head.appendChild(right);
+        wrap.appendChild(head);
+        li.appendChild(wrap);
+
+        return { li, content, right };
+      }
+
+      for (const s of suggestions.slice(0, 3)) {
+        const { li, content, right } = renderSugItem(s.kind);
+
+        if (s.kind === 'move' && Array.isArray(s.moves)) {
+          const title = document.createElement('div');
+          title.className = 'hb-sug-title small';
+          title.textContent = 'Mover camas para aliviar la saturación';
+          content.appendChild(title);
+
+          const list = document.createElement('div');
+          list.className = 'mt-1';
+
+          for (const m of s.moves) {
+            const line = document.createElement('div');
+            line.className = 'hb-sug-sub small';
+
+            const pill = document.createElement('span');
+            pill.className = 'hb-sug-pill me-1';
+            pill.textContent = `${m.total} cama${m.total === 1 ? '' : 's'}`;
+            line.appendChild(pill);
+
+            const t1 = document.createElement('span');
+            t1.textContent = 'desde ';
+            line.appendChild(t1);
+
+            const from = document.createElement('strong');
+            from.textContent = m.from;
+            line.appendChild(from);
+
+            const t2 = document.createElement('span');
+            t2.textContent = ' hacia ';
+            line.appendChild(t2);
+
+            const destArr = (m.dest || []);
+            if (destArr.length <= 1) {
+              const destStrong = document.createElement('strong');
+              destStrong.textContent = (destArr[0]?.to || '—');
+              line.appendChild(destStrong);
+            } else {
+              for (let i = 0; i < destArr.length; i++) {
+                const d = destArr[i];
+                if (i > 0) {
+                  const sep = document.createElement('span');
+                  sep.textContent = ' y ';
+                  line.appendChild(sep);
+                }
+                const qty = document.createElement('span');
+                qty.textContent = `${d.n} `;
+                line.appendChild(qty);
+                const name = document.createElement('strong');
+                name.textContent = d.to;
+                line.appendChild(name);
+              }
+            }
+
+            list.appendChild(line);
+          }
+          content.appendChild(list);
+
+          const meta = document.createElement('div');
+          meta.className = 'hb-sug-meta';
+          const satPct = Number(s.satPct || SAT_PCT);
+          meta.textContent = `Meta: bajar los bloques críticos por debajo de ${satPct.toFixed(0)}%. Sin dejar UCI/Intermedios sin cupos libres.`;
+          content.appendChild(meta);
+
+          const tag = document.createElement('div');
+          tag.className = 'hb-sug-pill';
+          tag.textContent = 'Acción';
+          right.appendChild(tag);
+        } else if (s.kind === 'alert') {
+          const title = document.createElement('div');
+          title.className = 'hb-sug-title small';
+          title.textContent = 'Bloque al 100%: activar contingencia';
+          content.appendChild(title);
+
+          const body = document.createElement('div');
+          body.className = 'hb-sug-sub small mt-1';
+          body.innerHTML = '';
+          const etiqueta = (s.etiqueta || '').toString().trim() || 'Este bloque';
+          const b = document.createElement('strong');
+          b.textContent = `${etiqueta}: `;
+          body.appendChild(b);
+          const rest = document.createElement('span');
+          rest.textContent = 'habilitar cupos, priorizar altas seguras y coordinar derivaciones.';
+          body.appendChild(rest);
+          content.appendChild(body);
+
+          const tag = document.createElement('div');
+          tag.className = 'hb-sug-pill';
+          tag.textContent = 'Urgente';
+          right.appendChild(tag);
+        } else if (s.kind === 'info' && s.info) {
+          const title = document.createElement('div');
+          title.className = 'hb-sug-title small';
+          title.textContent = 'Bloque con más holgura';
+          content.appendChild(title);
+
+          const body = document.createElement('div');
+          body.className = 'hb-sug-sub small mt-1';
+          body.innerHTML = '';
+          const b = document.createElement('strong');
+          b.textContent = `${s.info.etiqueta}: `;
+          body.appendChild(b);
+          const rest = document.createElement('span');
+          rest.textContent = `${s.info.libres} libres (${fmtPct(s.info.pct)}).`;
+          body.appendChild(rest);
+          content.appendChild(body);
+
+          const meta = document.createElement('div');
+          meta.className = 'hb-sug-meta';
+          meta.textContent = 'Úsalo como respaldo para absorber picos.';
+          content.appendChild(meta);
+
+          const tag = document.createElement('div');
+          tag.className = 'hb-sug-pill';
+          tag.textContent = 'Oportunidad';
+          right.appendChild(tag);
+        }
+
+        sugUl.appendChild(li);
       }
     }
 
@@ -201,22 +761,21 @@
 
       const disp = Number(data.ocupacion?.camas_disponibles ?? 0);
       const ocup = Number(data.ocupacion?.camas_ocupadas ?? 0);
-      const pctCamas = Number(data.ocupacion?.ocupacion_pct ?? 0);
+      // Importante: el donut usa ocupadas vs libres (disp - ocup).
+      // Para evitar desincronización visual, el KPI (%) se deriva del mismo par (disp, ocup).
+      // El porcentaje Excel PMA puede existir (metadata), pero no necesariamente corresponde a estas camas.
+      const pctCard = disp > 0 ? (ocup / disp) * 100 : 0;
       const pctExcel = data.ocupacion?.ocupacion_pct_excel_pma != null
         ? Number(data.ocupacion.ocupacion_pct_excel_pma)
         : null;
-      const pctCard = pctExcel != null && !Number.isNaN(pctExcel) ? pctExcel : pctCamas;
 
       elDisp.textContent = fmtInt(disp);
       elOcup.textContent = fmtInt(ocup);
-      elPct.textContent = fmtPct(pctCard);
       const pctNum = Number(pctCard);
       const isAlert = !Number.isNaN(pctNum) && pctNum >= 95.0;
       const isWarn = !Number.isNaN(pctNum) && pctNum >= 70.0 && pctNum < 95.0;
       const isOk = !Number.isNaN(pctNum) && pctNum < 70.0;
-      elPct.classList.toggle('hb-alert-umbral', isAlert);
-      elPct.classList.toggle('hb-kpi-warn', isWarn);
-      elPct.classList.toggle('hb-kpi-ok', isOk);
+      const { accent } = setAccentFromPct(pctNum);
 
       const fuente = data.ocupacion?.fuente || '—';
       if (fuente === 'dim_grafico') {
@@ -229,68 +788,84 @@
         elFuente.textContent =
           'Fuente: criterio REPS (hospitalización adultos + UCI/intermedios). La UCI se complementa desde el gráfico de la ficha cuando aplica.';
       } else {
-        elFuente.textContent = 'Fuente: última carga de ocupación disponible para la semana indicada.';
+        elFuente.textContent = 'Fuente: última carga disponible para la semana indicada.';
+      }
+      if (pctExcel != null && !Number.isNaN(pctExcel)) {
+        elFuente.textContent += ` (Referencia Excel PMA: ${fmtPct(pctExcel)})`;
       }
 
       const libres = Math.max(0, disp - ocup);
       if (doughnut) doughnut.destroy();
       doughnut = new Chart(doughnutCtx, {
+        plugins: [hbCenterTextPlugin],
         type: 'doughnut',
         data: {
           labels: ['Ocupadas', 'Libres'],
-          datasets: [{ data: [ocup, libres] }]
+          datasets: [{
+            data: [ocup, libres],
+            // Igualamos a los gráficos detallados (Chart.js defaults):
+            // ocupadas: rgba(255, 99, 132, 1) | libres: rgba(201, 203, 207, 1)
+            backgroundColor: [accent, 'rgba(201, 203, 207, 1)'],
+            borderColor: [accent, 'rgba(201, 203, 207, 1)'],
+            borderWidth: 1,
+          }]
         },
-        options: { responsive: true }
+        options: {
+          responsive: true,
+          plugins: {
+            hbCenterText: {
+              title: 'Tasa de ocupación',
+              value: fmtPct(pctCard),
+              color: accent,
+              alert: isAlert,
+            },
+            legend: {
+              labels: { usePointStyle: true }
+            }
+          }
+        }
       });
+
+      // Animación (vibración + parpadeo) solo cuando ≥ 95%.
+      if (doughnut && doughnut.$hbRaf) {
+        cancelAnimationFrame(doughnut.$hbRaf);
+        doughnut.$hbRaf = null;
+      }
+      const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (isAlert && !prefersReduced) {
+        const tick = () => {
+          if (!doughnut) return;
+          doughnut.draw();
+          doughnut.$hbRaf = requestAnimationFrame(tick);
+        };
+        doughnut.$hbRaf = requestAnimationFrame(tick);
+      }
 
       return data;
     }
 
     async function loadTopBottom(resumen) {
-      validarSemanaUI();
-      const items = [];
-      let url = ocupacionUrlAllPages();
-      url.searchParams.set('page', '1');
-      while (true) {
-        const res = await fetch(url);
-        const data = await respuestaJsonOError(res, 'No se pudo cargar ocupación');
-        const chunk = Array.isArray(data) ? data : (data.results || []);
-        items.push(...chunk);
-        if (!data.next || chunk.length === 0) break;
-        url = new URL(data.next);
-        if (items.length > 200000) break;
-      }
-      const byClave = new Map();
-      for (const it of items) {
-        const codigoRaw = (it.servicio_codigo || it.servicio || '').toString();
-        const clave = claveGranServicio(codigoRaw);
-        const disp = Number(it.camas_disponibles || 0);
-        const ocup = Number(it.camas_ocupadas || 0);
-        const nombre = (it.servicio_nombre || codigoRaw || '').trim();
-        let acc = byClave.get(clave);
-        if (!acc) {
-          acc = { clave, nombres: new Set(), disp: 0, ocup: 0 };
-          byClave.set(clave, acc);
-        }
-        if (nombre) acc.nombres.add(nombre);
-        acc.disp += disp;
-        acc.ocup += ocup;
-      }
-      const rows = [...byClave.values()].map(r => ({
-        servicio_codigo: r.clave,
-        servicio_etiqueta: etiquetaGranServicio(r.clave, r.nombres),
-        disp: r.disp,
-        ocup: r.ocup,
-        ocupacion_pct: r.disp <= 0 ? 0 : (r.ocup / r.disp) * 100
-      }));
-      rows.sort((a,b) => b.ocupacion_pct - a.ocupacion_pct);
+      // Rankings solo con los 4 bloques censables del KPI (meta.componentes).
+      const comps = resumen?.ocupacion?.meta?.componentes || [];
+      const rows = comps
+        .filter(c => c && (c.origen === 'fact_ocupacion_semanal' || c.origen === 'calculo_excel'))
+        .map(c => {
+          const disp = Number(c.camas_disponibles || 0);
+          const ocup = Number(c.camas_ocupadas || 0);
+          const nombre = (c.subservicio_nombre || '').toString().trim();
+          return {
+            etiqueta: nombre || '—',
+            disp,
+            ocup,
+            ocupacion_pct: disp > 0 ? (ocup / disp) * 100 : 0,
+          };
+        });
 
-      const top = rows.slice(0, 5);
-      const asc = [...rows].sort((a, b) => a.ocupacion_pct - b.ocupacion_pct);
-      const bottom = asc.slice(0, Math.min(5, asc.length));
+      rows.sort((a, b) => b.ocupacion_pct - a.ocupacion_pct);
+      const top = rows.slice(0, 4);
 
       renderList(topOl, top);
-      renderList(bottomOl, bottom);
+      renderSugerencias(rows);
     }
 
     async function loadAll() {

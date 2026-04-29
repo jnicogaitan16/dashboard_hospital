@@ -90,7 +90,7 @@ python manage.py cargar_fichas_lote --dir uploads --con-adenda
 ### 6) Ejecutar servidor
 
 ```bash
-
+python manage.py runserver
 ```
 
 ## Dashboard (URLs)
@@ -113,6 +113,40 @@ python manage.py cargar_fichas_lote --dir uploads --con-adenda
 - `GET /api/versiones/`
 - `POST /api/simulacion/calcular/` (no persiste)
 - `POST /api/cargar-ficha/`
+
+## Definición: “camas censables” (criterio oficial del KPI)
+
+Para el **Panel ejecutivo**, el KPI y el gráfico de torta se calculan con **camas censables** (capacidad hospitalaria de estancia), no con cualquier recurso que en el Excel aparezca como “cama/camilla/puesto”.
+
+- **Qué se incluye (4 bloques / 4 dimensiones)**:
+  - `U-2.4.2.` — Hospitalización adultos (medicina interna): **Unipersonales + Comunes + Aislados**
+  - `U-2.4.4.` — Hospitalización adultos (cirugía): **Unipersonales + Comunes + Aislados**
+  - `U-2.4.8.` — Cuidados intensivos adultos
+  - `U-2.4.8.` — Cuidados intermedios adultos
+- **Qué NO se incluye**:
+  - Urgencias/observación/reanimación/procedimientos y otras áreas con “camas” de uso funcional/rotacional.
+  - Recuperación, endoscopia, rehabilitación, curaciones, consultorios, puestos, etc.
+
+### Fuente en Excel (validación)
+
+La validación se hace con la hoja **`Cálculo`**, porque ahí están juntas las columnas:
+
+- **`O` = Total** (camas habilitadas censables)
+- **`P` = Ocupados**
+
+La API `GET /api/dashboard/resumen/` prioriza estos valores (persistidos en `DimTiempo.metadata`) bajo el criterio `reps_4_bloques_desde_calculo`.
+
+## Estado: Panel ejecutivo (implementado)
+
+El **Panel ejecutivo** quedó alineado al criterio institucional de **camas censables** (4 bloques) y con consistencia visual/numérica.
+
+- **Fuente única y consistente (KPI vs donut)**: el porcentaje mostrado y el gráfico de torta se derivan del mismo par \(`camas_disponibles`, `camas_ocupadas`\) bajo el criterio REPS; el porcentaje “PMA” de Excel se deja solo como **referencia**.
+- **Ranking “Bloques más copados”**: muestra **solo 4 bloques censables** con sus nombres tal como en Excel, con tooltips ejecutivos \(ocupadas/habilitadas y libres\).
+- **Centro del donut**: la “Tasa de ocupación” se muestra dentro del gráfico; cuando \(\(\ge 95%\)\) se activa un efecto visual de alerta (respetando `prefers-reduced-motion`).
+- **Sugerencias operativas (modelo analítico)**:
+  - Identifica bloques críticos \(\(\ge 95%\)\) y propone **movimientos balanceados** para aliviar saturación sin desatender donantes.
+  - Aplica “colchón” mínimo en donantes (especialmente UCI/Intermedios) para no quedar sin cupos libres.
+  - Presentación en formato de “tarjeticas” con jerarquía: **Acción / Urgente / Oportunidad**, con nombres de bloques en **negrita**.
 
 ## Validación del Excel vs gráficos (contrato R-02)
 

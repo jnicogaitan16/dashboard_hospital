@@ -17,6 +17,61 @@ FICHA_SUBSERVICIO_CODE_RE = re.compile(
     r"|^C-\d+(?:\.\d+)+\.\s*$"
 )
 
+# Encabezados numéricos tipo "4.1", "4.2", etc. (bloques no pertenecientes a camas).
+# En algunos formatos de ficha, después de la tabla de camas aparecen secciones
+# numeradas (p.ej. parqueaderos, áreas exteriores) con columnas similares.
+FICHA_SECCION_NUMERICA_RE = re.compile(r"^\d+(?:\.\d+)+\s*$")
+
+# Filas que no representan camas (pueden aparecer con estructura tabular similar).
+# Se filtran por texto en "Descripción"/nombre.
+FICHA_NO_CAMAS_TOKENS = (
+    "PARQUEADER",
+    "PARQUEO",
+    "ÁREAS EXTERIORES",
+    "AREAS EXTERIORES",
+    "AREA EXTERIOR",
+    "AREAS EXTERIOR",
+    "ZONA EXTERIOR",
+    "EXTERIORES",
+)
+
+FICHA_UC_NO_CAMAS_CODE_RE = re.compile(r"^U\+C\s*-?\s*4(?:\.\d+)*\.\s*$", re.IGNORECASE)
+
+# Para el KPI oficial de camas censables del hospital:
+# - Hospitalización adultos (MI y cirugía): SOLO Unipersonales/Comunes/Aislados.
+#   Se excluyen recursos funcionales tipo sala/procedimientos/recuperación.
+FICHA_CAMAS_CENSABLES_DETALLE_RE = re.compile(
+    r"\b(UNIPERSONAL(?:ES)?|COMUN(?:ES)?|AISLAD(?:O|OS|A|AS))\b",
+    re.IGNORECASE,
+)
+FICHA_CODIGOS_HOSPITALIZACION_ADULTOS = ("U-2.4.2.", "U-2.4.4.")
+
+
+def _norm_u(s: str) -> str:
+    s = (s or "").strip()
+    if not s:
+        return ""
+    # Colapsar espacios para tolerar variantes como "Cuidados  intermedios".
+    s = " ".join(s.split())
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return s.upper()
+
+
+def _es_fila_no_camas(codigo: str, nombre: str) -> bool:
+    """
+    Determina si una fila pertenece a secciones no relacionadas con camas.
+
+    Regla principal:
+    - Excluir bloque U+C 4.* (en los archivos observados corresponde a infraestructura/exteriores/parqueaderos).
+    - Excluir por tokens de texto (parqueaderos, exteriores, etc.).
+    """
+    cod = (codigo or "").strip()
+    nom_u = (nombre or "").strip().upper()
+    if cod and FICHA_UC_NO_CAMAS_CODE_RE.match(cod):
+        return True
+    return any(tok in nom_u for tok in FICHA_NO_CAMAS_TOKENS)
+
 
 def _cell_str(v: Any) -> str:
     if v is None:
@@ -65,6 +120,39 @@ class ExtractorCalculoOcupacion:
 
         ws = wb[self.sheet_name]
 
+        # Override opcional (alineación con hoja `Cálculo`):
+        # En algunos archivos, el consolidado de UCI/Intermedios en la hoja `Cálculo`
+        # (O=habilitado, P=ocupadas) puede diferir de lo que aparece en `Cálculo Ocupación`.
+        # Como el usuario valida ocupación con fórmulas tipo SUMA(P54;P56), priorizamos
+        # esos valores para U-2.4.8 cuando estén disponibles.
+        uci_override: dict[str, tuple[float | None, float | None]] = {}
+        if "Cálculo" in wb.sheetnames:
+            try:
+                ws_calc = wb["Cálculo"]
+
+                def _find_op_for(label: str) -> tuple[float | None, float | None] | None:
+                    want = _norm_u(label)
+                    max_r = min(int(getattr(ws_calc, "max_row", 0) or 200), 400)
+                    for r in range(1, max_r + 1):
+                        # En archivos reales, el rótulo puede estar en B o en M (según plantilla/merge).
+                        v_b = ws_calc.cell(row=r, column=2).value   # B
+                        v_m = ws_calc.cell(row=r, column=13).value  # M
+                        if _norm_u(_cell_str(v_b)) == want or _norm_u(_cell_str(v_m)) == want:
+                            # fila siguiente suele tener 'CAMA' + números en O/P
+                            hab = _as_number(ws_calc.cell(row=r + 1, column=15).value)  # O
+                            occ = _as_number(ws_calc.cell(row=r + 1, column=16).value)  # P
+                            return hab, occ
+                    return None
+
+                intens = _find_op_for("Cuidados intensivos adultos")
+                inter = _find_op_for("Cuidados intermedios adultos")
+                if intens:
+                    uci_override["intensivos"] = intens
+                if inter:
+                    uci_override["intermedios"] = inter
+            except Exception:
+                uci_override = {}
+
         header_row_idx = None
         for i, row in enumerate(ws.iter_rows(min_row=1, max_row=200, values_only=True), start=1):
             row_vals = [_cell_str(v).lower() for v in row]
@@ -86,8 +174,22 @@ class ExtractorCalculoOcupacion:
             b = _cell_str(row[1] if len(row) > 1 else None)
             c = _cell_str(row[2] if len(row) > 2 else None)
 
+            # Si aparece una sección numerada (p.ej. "4.1", "4.2"), reseteamos el contexto:
+            # evita que filas posteriores se cuelguen del último subservicio U/C visto.
+            if b and FICHA_SECCION_NUMERICA_RE.match(b):
+                current_code = ""
+                current_name = ""
+                continue
+
             if b and FICHA_SUBSERVICIO_CODE_RE.match(b + (" " if not b.endswith(" ") else "")):
                 # Fila que define subservicio
+                # Guardrail: hay códigos U+C (bloque 4.*) que no representan camas.
+                # Si se detectan, se ignoran y se resetea el contexto.
+                if _es_fila_no_camas(b, c):
+                    current_code = ""
+                    current_name = ""
+                    continue
+
                 current_code = b.strip()
                 current_name = c.strip()
 
@@ -117,6 +219,20 @@ class ExtractorCalculoOcupacion:
             # Fila con datos bajo el bloque actual (Descripción + valores)
             descripcion = b
             if current_code and descripcion and (not FICHA_SUBSERVICIO_CODE_RE.match(descripcion)):
+                # Guardrail: excluir filas que no representan camas (p.ej. parqueaderos).
+                # Estas filas pueden venir con valores en columnas equivalentes, pero no deben
+                # entrar al cálculo de ocupación/camas.
+                if _es_fila_no_camas(current_code, descripcion) or _es_fila_no_camas(current_code, current_name):
+                    continue
+
+                # Regla de camas censables: si estamos dentro de Hospitalización adultos (MI/cirugía),
+                # solo aceptar líneas de detalle que correspondan a tipos de cama (unipersonales, comunes, aislados).
+                # Esto evita que se cuelen filas como "procedimientos", "recuperación", etc.
+                if current_code in FICHA_CODIGOS_HOSPITALIZACION_ADULTOS:
+                    desc_u = _norm_u(descripcion)
+                    if not FICHA_CAMAS_CENSABLES_DETALLE_RE.search(desc_u):
+                        continue
+
                 habilitado = _as_number(row[2] if len(row) > 2 else None)
                 en_operacion = _as_number(row[3] if len(row) > 3 else None)
                 ocupacion = _as_number(row[4] if len(row) > 4 else None)
@@ -243,6 +359,19 @@ class ExtractorCalculoOcupacion:
                 "ocupacion": ocup_tot,
                 "porcentaje_ocupacion": _ratio_ocupacion_totales(ocup_tot, en_tot, hab_tot),
             }
+
+        # Override de UCI/Intermedios desde hoja `Cálculo` (O/P) si está disponible.
+        # Esto alinea el numerador con fórmulas del usuario (ej. SUMA(P54;P56)).
+        if uci_override and "U-2.4.8." in agg:
+            hab_i, occ_i = uci_override.get("intensivos", (None, None))
+            hab_m, occ_m = uci_override.get("intermedios", (None, None))
+            if hab_i is not None and hab_m is not None and occ_i is not None and occ_m is not None:
+                hab_tot = float(hab_i) + float(hab_m)
+                occ_tot = float(occ_i) + float(occ_m)
+                agg["U-2.4.8."]["habilitado"] = hab_tot
+                agg["U-2.4.8."]["ocupacion"] = occ_tot
+                # El % se recalcula con el mismo criterio (ocupación / habilitado) para consistencia.
+                agg["U-2.4.8."]["porcentaje_ocupacion"] = (occ_tot / hab_tot) if hab_tot > 0 else None
 
         out: list[OcupacionRow] = []
         for v in agg.values():
