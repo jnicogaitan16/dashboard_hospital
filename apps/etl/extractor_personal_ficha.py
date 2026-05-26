@@ -42,6 +42,7 @@ class ExtractorPersonalFicha:
 
     def extraer(self) -> list[RegistroPersonal]:
         out: list[RegistroPersonal] = []
+        ultima_empresa: str | None = None
         for r in range(self.FILA_INICIO, self.FILA_FIN + 1):
             empresa_raw = self.ws.cell(r, 1).value
             rol = self.ws.cell(r, 6).value
@@ -51,9 +52,10 @@ class ExtractorPersonalFicha:
                 continue
 
             empresa_norm = self._normalizar_empresa(empresa_raw)
-            # Regla de negocio: filas sin empresa (R269-R275) son subcontratistas operativos sin empresa madre.
-            if empresa_norm is None:
-                empresa_norm = EMPRESA_VIRTUAL
+            if empresa_norm is not None:
+                ultima_empresa = empresa_norm
+            else:
+                empresa_norm = ultima_empresa or EMPRESA_VIRTUAL
 
             out.append(
                 RegistroPersonal(

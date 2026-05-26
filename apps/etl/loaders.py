@@ -111,16 +111,17 @@ def _read_excel_reps_uci_intermedios_desde_calculo(
         def find_pair(kind: str) -> tuple[int | None, int | None] | None:
             max_r = min(int(getattr(ws, "max_row", 0) or 200), 500)
             for r in range(1, max_r + 1):
-                # En plantillas reales el rótulo puede estar en B o M.
                 vb_raw = str(ws.cell(row=r, column=2).value or "")   # B
                 vm_raw = str(ws.cell(row=r, column=13).value or "")  # M
                 if _matches_kind(vb_raw, kind) or _matches_kind(vm_raw, kind):
-                    disp = as_int(ws.cell(row=r + 1, column=15).value)  # O
-                    ocup = as_int(ws.cell(row=r + 1, column=16).value)  # P
-                    # Guardrail: solo aceptar si hay números.
-                    if disp is None or ocup is None:
-                        continue
-                    return disp, ocup
+                    for r2 in range(r + 1, r + 5):
+                        unidad = norm(str(ws.cell(row=r2, column=14).value or ""))  # N
+                        if unidad != "CAMA":
+                            continue
+                        disp = as_int(ws.cell(row=r2, column=15).value)  # O
+                        ocup = as_int(ws.cell(row=r2, column=16).value)  # P
+                        if disp is not None and ocup is not None:
+                            return disp, ocup
             return None
 
         intens = find_pair("intens")
@@ -191,7 +192,7 @@ def _read_excel_reps_4_bloques_desde_calculo(xlsx_path: str) -> dict[str, int] |
                     return r
             return None
 
-        def sum_hosp_block(code: str) -> tuple[int, int] | None:
+        def sum_cama_block(code: str) -> tuple[int, int] | None:
             r0 = find_row_by_code(code)
             if not r0:
                 return None
@@ -201,10 +202,8 @@ def _read_excel_reps_4_bloques_desde_calculo(xlsx_path: str) -> dict[str, int] |
                 a = ws.cell(row=r, column=1).value
                 if a and is_code_cell(a):
                     break
-                label = nrm(str(ws.cell(row=r, column=13).value or ""))  # M
-                if not label:
-                    continue
-                if not ("UNIPERSONAL" in label or "COMUN" in label or "AISLAD" in label):
+                unidad = nrm(str(ws.cell(row=r, column=14).value or ""))  # N
+                if unidad != "CAMA":
                     continue
                 d = as_int(ws.cell(row=r, column=15).value)  # O
                 o = as_int(ws.cell(row=r, column=16).value)  # P
@@ -212,13 +211,9 @@ def _read_excel_reps_4_bloques_desde_calculo(xlsx_path: str) -> dict[str, int] |
                     continue
                 disp += d
                 ocup += o
-            return disp, ocup
+            return (disp, ocup) if disp > 0 else None
 
         def find_uci_pair(kind: str) -> tuple[int, int] | None:
-            """
-            kind: 'intens' o 'inter'
-            Busca filas con código U-2.4.8. y decide intens/intermed según el texto en columna B.
-            """
             max_r = min(int(getattr(ws, "max_row", 0) or 200), 700)
             for r in range(1, max_r + 1):
                 a = str(ws.cell(row=r, column=1).value or "").strip().upper()
@@ -229,15 +224,18 @@ def _read_excel_reps_4_bloques_desde_calculo(xlsx_path: str) -> dict[str, int] |
                     continue
                 if kind == "inter" and "INTERMED" not in b:
                     continue
-                d = as_int(ws.cell(row=r + 1, column=15).value)  # O
-                o = as_int(ws.cell(row=r + 1, column=16).value)  # P
-                if d is None or o is None:
-                    continue
-                return d, o
+                for r2 in range(r + 1, r + 5):
+                    unidad = nrm(str(ws.cell(row=r2, column=14).value or ""))  # N
+                    if unidad != "CAMA":
+                        continue
+                    d = as_int(ws.cell(row=r2, column=15).value)  # O
+                    o = as_int(ws.cell(row=r2, column=16).value)  # P
+                    if d is not None and o is not None:
+                        return d, o
             return None
 
-        u242 = sum_hosp_block("U-2.4.2.")
-        u244 = sum_hosp_block("U-2.4.4.")
+        u242 = sum_cama_block("U-2.4.2.")
+        u244 = sum_cama_block("U-2.4.4.")
         intens = find_uci_pair("intens")
         inter = find_uci_pair("inter")
         if not (u242 and u244 and intens and inter):

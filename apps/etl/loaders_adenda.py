@@ -63,6 +63,7 @@ def cargar_adenda(
         )
 
     # === AVISOS DETALLADOS ===
+    FactAvisosDetalladoSemanal.objects.filter(tiempo=tiempo).delete()
     extractor_av = ExtractorAvisosFicha(workbook)
     avisos = extractor_av.extraer()
     for av in avisos:
@@ -79,8 +80,7 @@ def cargar_adenda(
         )
 
     # === PERSONAL ===
-    # Re-carga por semana: limpiar facts del periodo para hoja_version_ficha.
-    FactPersonalSemanal.objects.filter(hoja_version=hoja_version_ficha, tiempo=tiempo).delete()
+    FactPersonalSemanal.objects.filter(tiempo=tiempo).delete()
 
     extractor_pe = ExtractorPersonalFicha(workbook)
     personal = extractor_pe.extraer()
@@ -98,8 +98,8 @@ def cargar_adenda(
         )
 
     # === ÁREAS Y UNIDADES ===
+    FactAreaServicioSemanal.objects.filter(tiempo=tiempo).delete()
     extractor_ar = ExtractorCalculoAreas(workbook)
-    FactAreaServicioSemanal.objects.filter(hoja_version=hoja_version_calculo, tiempo=tiempo).delete()
     areas = extractor_ar.extraer_areas()
     to_create = []
     for area in areas:

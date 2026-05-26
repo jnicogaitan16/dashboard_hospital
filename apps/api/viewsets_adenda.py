@@ -7,7 +7,7 @@ from rest_framework import status, viewsets
 from rest_framework.response import Response
 
 from apps.core import models as core
-from apps.core.models_adenda import Empresa, FactAreaServicioSemanal, FactAvisosDetalladoSemanal, FactPersonalSemanal, ServicioAviso
+from apps.core.models_adenda import Empresa, FactAvisosDetalladoSemanal, FactPersonalSemanal, ServicioAviso
 
 
 def _pct_cierre(num_atendidos: int, num_registrados: int) -> float | None:
@@ -158,9 +158,9 @@ class PersonalPorEmpresaViewSet(viewsets.ViewSet):
             cnt = int(qs.aggregate(t=Sum("cantidad_trabajadores"))["t"] or 0)
             if cnt <= 0:
                 continue
-            roles = list(qs.values_list("rol_servicio", flat=True).distinct())
-            rol = roles[0] if len(roles) == 1 else "(múltiple)"
-            items.append({"empresa": e.nombre, "tipo": e.tipo, "cantidad": cnt, "rol": rol})
+            roles_qs = qs.values("rol_servicio").annotate(cantidad=Sum("cantidad_trabajadores")).order_by("-cantidad")
+            roles_detalle = [{"rol": r["rol_servicio"], "cantidad": int(r["cantidad"])} for r in roles_qs]
+            items.append({"empresa": e.nombre, "tipo": e.tipo, "cantidad": cnt, "roles": roles_detalle})
             agregados_por_tipo[e.tipo] = agregados_por_tipo.get(e.tipo, 0) + cnt
 
         return Response(
@@ -184,7 +184,7 @@ class EficienciaViewSet(viewsets.ViewSet):
         except ValueError as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         if not tiempo:
-            return Response({"kpis": {}, "top_servicios_por_area": []}, status=status.HTTP_200_OK)
+            return Response({"kpis": {}}, status=status.HTTP_200_OK)
 
         agg_avisos = FactAvisosDetalladoSemanal.objects.filter(tiempo=tiempo).aggregate(
             atendidos=Sum("num_atendidos"),
@@ -199,43 +199,12 @@ class EficienciaViewSet(viewsets.ViewSet):
         avisos_atendidos_por_trabajador = (
             float(Decimal(total_atendidos) / Decimal(total_trabajadores)) if total_trabajadores else 0.0
         )
-        avisos_registrados_por_trabajador = (
-            float(Decimal(total_registrados) / Decimal(total_trabajadores)) if total_trabajadores else 0.0
-        )
-
-        m2_total = FactAreaServicioSemanal.objects.filter(tiempo=tiempo).aggregate(t=Sum("m2_intervenidos"))["t"] or Decimal("0")
-        m2_total_f = float(m2_total)
-
-        # Ocupación ponderada por m² usando el % ocupación de la hoja "Cálculo" (col D).
-        num = Decimal("0")
-        den = Decimal("0")
-        for r in FactAreaServicioSemanal.objects.filter(tiempo=tiempo).exclude(pct_ocupacion_default__isnull=True):
-            pct = Decimal(str(r.pct_ocupacion_default)) / Decimal("100")
-            num += Decimal(str(r.m2_intervenidos)) * pct
-            den += Decimal(str(r.m2_intervenidos))
-        ocup_ponderada = float((num / den).quantize(Decimal("0.0001"))) if den > 0 else 0.0
-
-        m2_por_trabajador = float((Decimal(str(m2_total_f)) / Decimal(total_trabajadores)).quantize(Decimal("0.01"))) if total_trabajadores else 0.0
-
-        top = list(
-            FactAreaServicioSemanal.objects.filter(tiempo=tiempo)
-            .order_by("-m2_intervenidos")
-            .values("codigo_pma", "nombre", "m2_intervenidos")[:5]
-        )
-        top_out = [{"codigo": t["codigo_pma"], "nombre": t["nombre"], "m2": float(t["m2_intervenidos"])} for t in top]
 
         return Response(
             {
                 "kpis": {
                     "avisos_atendidos_por_trabajador": float(Decimal(str(avisos_atendidos_por_trabajador)).quantize(Decimal("0.0001"))),
-                    "avisos_registrados_por_trabajador": float(
-                        Decimal(str(avisos_registrados_por_trabajador)).quantize(Decimal("0.0001"))
-                    ),
-                    "m2_total_pma": float(Decimal(str(m2_total_f)).quantize(Decimal("0.01"))),
-                    "ocupacion_ponderada_por_m2": ocup_ponderada,
-                    "m2_por_trabajador_operativo": m2_por_trabajador,
                 },
-                "top_servicios_por_area": top_out,
             },
             status=status.HTTP_200_OK,
         )

@@ -9,7 +9,7 @@
 {% include "dashboard/includes/filtro_periodo.html" with show_busqueda=False show_export=False %}
 
 <div class="row mb-4">
-  <div class="col-md-4">
+  <div class="col-md-12">
     <div class="card text-bg-secondary">
       <div class="card-body">
         <h6>Total personal</h6>
@@ -18,62 +18,27 @@
       </div>
     </div>
   </div>
-  <div class="col-md-4">
-    <div class="card text-bg-info">
-      <div class="card-body">
-        <h6>Avisos atendidos / trabajador</h6>
-        <h2 id="kpi-avisos-trabajador">—</h2>
-      </div>
-    </div>
-  </div>
-  <div class="col-md-4">
-    <div class="card text-bg-light">
-      <div class="card-body">
-        <h6>Ocupación ponderada por m²</h6>
-        <h2 id="kpi-ocupacion-m2">—</h2>
-      </div>
-    </div>
-  </div>
 </div>
 
 <div class="row mb-4">
   <div class="col-md-6">
-    <div class="card">
+    <div class="card h-100">
       <div class="card-body">
         <h6 class="mb-3">Personal por empresa</h6>
-        <canvas id="chart-personal" height="140"></canvas>
+        <div class="small text-muted mb-2">Haz clic en una empresa para ver el detalle</div>
+        <canvas id="chart-personal" height="160"></canvas>
       </div>
     </div>
   </div>
   <div class="col-md-6">
-    <div class="card">
+    <div class="card h-100" id="panel-detalle-empresa">
       <div class="card-body">
-        <h6 class="mb-3">Top servicios por área</h6>
-        <table class="table table-sm" id="tabla-top-area">
-          <thead>
-            <tr><th>Código</th><th>Nombre</th><th class="text-end">m²</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-        <div class="small text-muted">m² totales PMA: <span id="kpi-m2-total">—</span></div>
+        <h6 class="mb-3" id="detalle-titulo">Detalle por empresa</h6>
+        <div id="detalle-contenido" class="d-flex align-items-center justify-content-center text-muted" style="min-height: 200px;">
+          <span>← Selecciona una empresa en el gráfico</span>
+        </div>
       </div>
     </div>
-  </div>
-</div>
-
-<div class="card">
-  <div class="card-body">
-    <h6 class="mb-3">Áreas por servicio (m²)</h6>
-    <table class="table table-striped table-sm" id="tabla-areas">
-      <thead>
-        <tr>
-          <th data-sort="codigo">Código</th>
-          <th data-sort="nombre">Nombre</th>
-          <th class="text-end" data-sort="m2">m²</th>
-        </tr>
-      </thead>
-      <tbody></tbody>
-    </table>
   </div>
 </div>
 {% endblock %}
@@ -81,4 +46,3 @@
 {% block scripts %}
 <script src="{% static 'dashboard/js/vista6_eficiencia.js' %}"></script>
 {% endblock %}
-

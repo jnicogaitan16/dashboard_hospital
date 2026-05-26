@@ -62,7 +62,7 @@ class FactAvisosDetalladoSemanal(models.Model):
     class Meta:
         db_table = "fact_avisos_detallado_semanal"
         constraints = [
-            models.UniqueConstraint(fields=["hoja_version", "tiempo", "servicio_aviso"], name="uq_fact_avisos_det_sem"),
+            models.UniqueConstraint(fields=["tiempo", "servicio_aviso"], name="uq_fact_avisos_det_sem"),
         ]
         indexes = [
             models.Index(fields=["tiempo", "servicio_aviso"]),

@@ -777,22 +777,12 @@
       const isOk = !Number.isNaN(pctNum) && pctNum < 70.0;
       const { accent } = setAccentFromPct(pctNum);
 
-      const fuente = data.ocupacion?.fuente || '—';
-      if (fuente === 'dim_grafico') {
-        elFuente.textContent =
-          'Fuente: gráficos de la ficha semanal. El diagrama resume camas ocupadas frente a libres con el mismo criterio.';
-      } else if (fuente === 'fact_ocupacion_semanal') {
-        elFuente.textContent =
-          'Fuente: tabla de ocupación de la ficha. El diagrama reproduce las mismas cifras de camas habilitadas y ocupadas.';
-      } else if (fuente === 'reps_mixto_fact_dim_grafico' || fuente === 'reps_mixto_fact_dim_grafico_fallback') {
-        elFuente.textContent =
-          'Fuente: criterio REPS (hospitalización adultos + UCI/intermedios). La UCI se complementa desde el gráfico de la ficha cuando aplica.';
-      } else {
-        elFuente.textContent = 'Fuente: última carga disponible para la semana indicada.';
-      }
-      if (pctExcel != null && !Number.isNaN(pctExcel)) {
-        elFuente.textContent += ` (Referencia Excel PMA: ${fmtPct(pctExcel)})`;
-      }
+      const estadoTexto = isAlert
+        ? '🔴 Ocupación crítica — se requiere acción inmediata'
+        : isWarn
+        ? '🟡 Ocupación alta — monitorear de cerca'
+        : '🟢 Ocupación dentro del rango normal';
+      elFuente.innerHTML = `${estadoTexto}<br><span style="opacity:.65">Camas censables: Hospitalización adultos + UCI + Intermedios · <span style="color:var(--hb-ok)">■</span> &lt;70% · <span style="color:var(--hb-warn)">■</span> 70–95% · <span style="color:var(--hb-alert)">■</span> ≥95%</span>`;
 
       const libres = Math.max(0, disp - ocup);
       if (doughnut) doughnut.destroy();
